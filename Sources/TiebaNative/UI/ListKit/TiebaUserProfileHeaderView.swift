@@ -14,6 +14,7 @@ public enum TiebaUserProfileHeaderAction {
   /// 头像：转场矩形是视图测量值，走 onAction 的 payload 字典（frameX/Y/W/H）。
   case avatar
   case follow
+  case message
   case block
   case copyUid
   case social(mode: String)
@@ -85,6 +86,7 @@ public final class TiebaUserProfileHeaderView: UIView, TiebaKindListHeaderView {
   private let handleLabel = UILabel()
   private let badgeRow = UIStackView()
   private let followButton = TiebaProfileActionButton()
+  private let messageButton = TiebaProfileActionButton()
   private let blockButton = TiebaProfileActionButton()
   private let introLabel = UILabel()
   private let metaRow = UIStackView()
@@ -133,6 +135,7 @@ public final class TiebaUserProfileHeaderView: UIView, TiebaKindListHeaderView {
     actionRow.spacing = 6
     actionRow.alignment = .center
     followButton.addTarget(self, action: #selector(handleFollow), for: .touchUpInside)
+    messageButton.addTarget(self, action: #selector(handleMessage), for: .touchUpInside)
     blockButton.addTarget(self, action: #selector(handleBlock), for: .touchUpInside)
     actionRow.addArrangedSubview(followButton)
     actionRow.addArrangedSubview(blockButton)
@@ -168,11 +171,13 @@ public final class TiebaUserProfileHeaderView: UIView, TiebaKindListHeaderView {
     // self 锚点的，自身不参与安全区边距，但显式关掉免得将来改成边距式布局时复发
     //（与 TiebaForumHeaderView 同款根因，2026-09-18）。
     insetsLayoutMarginsFromSafeArea = false
-    for subview in [titleRow, introLabel, metaRow, statsRow, segmentSlot] {
+    for subview in [titleRow, introLabel, metaRow, statsRow, messageButton, segmentSlot] {
       subview.translatesAutoresizingMaskIntoConstraints = false
       addSubview(subview)
       subview.setContentHuggingPriority(.required, for: .vertical)
     }
+    messageButton.setContentHuggingPriority(.required, for: .horizontal)
+    messageButton.setContentCompressionResistancePriority(.required, for: .horizontal)
     nameLabel.translatesAutoresizingMaskIntoConstraints = false
     badgeRow.translatesAutoresizingMaskIntoConstraints = false
     nameLine.addSubview(nameLabel)
@@ -206,7 +211,10 @@ public final class TiebaUserProfileHeaderView: UIView, TiebaKindListHeaderView {
 
       statsRow.topAnchor.constraint(equalTo: metaRow.bottomAnchor, constant: 14),
       statsRow.leadingAnchor.constraint(equalTo: titleRow.leadingAnchor),
-      statsRow.trailingAnchor.constraint(lessThanOrEqualTo: titleRow.trailingAnchor),
+      statsRow.trailingAnchor.constraint(lessThanOrEqualTo: messageButton.leadingAnchor, constant: -10),
+
+      messageButton.centerYAnchor.constraint(equalTo: statsRow.centerYAnchor),
+      messageButton.trailingAnchor.constraint(equalTo: titleRow.trailingAnchor),
 
       segmentSlot.topAnchor.constraint(equalTo: statsRow.bottomAnchor),
       segmentSlot.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -288,11 +296,18 @@ public final class TiebaUserProfileHeaderView: UIView, TiebaKindListHeaderView {
 
     let showActions = isLoggedIn && !isOwn
     headerRow.actionRow.isHidden = !showActions
+    messageButton.isHidden = !showActions
     if showActions {
       followButton.configure(
         title: isFollowing ? "已关注" : "关注",
         systemImage: isFollowing ? "person.badge.minus" : "person.badge.plus",
         prominent: !isFollowing,
+        tint: tint
+      )
+      messageButton.configure(
+        title: "私信",
+        systemImage: "bubble.left.and.bubble.right",
+        prominent: false,
         tint: tint
       )
       blockButton.configure(
@@ -410,6 +425,10 @@ public final class TiebaUserProfileHeaderView: UIView, TiebaKindListHeaderView {
   @objc private func handleFollow() {
     TiebaSceneHaptics.fire("press")
     onAction?(.userProfile(.follow), [:])
+  }
+  @objc private func handleMessage() {
+    TiebaSceneHaptics.fire("press")
+    onAction?(.userProfile(.message), [:])
   }
   @objc private func handleBlock() {
     TiebaSceneHaptics.fire("destructive")

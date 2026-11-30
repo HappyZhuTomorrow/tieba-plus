@@ -61,10 +61,10 @@ enum TiebaUpdateStatus: String, Sendable {
 
 enum TiebaReleaseAPI {
   /// 仓库 Releases API（latest，唯一数据源）
-  static let latestAPI = "https://api.github.com/repos/toamdou/TiebaLite-IOS/releases/latest"
+  static let latestAPI = "https://api.github.com/repos/linzifeng07/tieba-plus/releases/latest"
   /// 仓库 Releases 页面：关于页「在浏览器中打开 Release 页面」行的静态目标
   /// （release 为空时才会用到，服务内部不再回落）。
-  static let releasesPage = "https://github.com/toamdou/TiebaLite-IOS/releases"
+  static let releasesPage = "https://github.com/linzifeng07/tieba-plus/releases"
 
   private static let allowedHosts: Set<String> = ["api.github.com", "github.com", "www.github.com"]
   /// APP_VERSION（src/constants/app.ts）同值：读不到构建版本时的回落常量。

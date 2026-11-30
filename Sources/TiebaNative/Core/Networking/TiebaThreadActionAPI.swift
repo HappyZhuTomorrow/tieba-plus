@@ -117,4 +117,283 @@ enum TiebaThreadActionAPI {
       "tbs": try await TiebaSession.requireTbs(),
     ])
   }
+
+  // MARK: - 回复 / 楼中楼 / 发帖 / 投票
+
+  struct ReplyResult: Sendable {
+    var postId = ""
+    var threadId = ""
+  }
+
+  struct NewThreadResult: Sendable {
+    var threadId = ""
+    var postId = ""
+  }
+
+  /// 发表回复（主贴回复 / 楼层回复 / 楼中楼回复）：`POST /c/c/post/add?cmd=309731&format=protobuf`。
+  /// - `quotePostId` 为空时回复主题贴；非空时作为目标楼层 `quote_id` / `repostid`。
+  /// - 回复指定楼中楼时传入 `replySubPostId`（写入 `sub_post_id`）与 `replyUserName`。
+  static func addPost(
+    forumId: String,
+    forumName: String,
+    threadId: String,
+    content: String,
+    quotePostId: String? = nil,
+    replySubPostId: String? = nil,
+    replyUserName: String? = nil,
+    floorNumber: Int? = nil,
+    vcode: String? = nil,
+    vcodeMD5: String? = nil,
+    vcodeType: String? = nil
+  ) async throws -> ReplyResult {
+    let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else {
+      throw TiebaWriteAPIError.invalidInput("回复内容不能为空")
+    }
+    let cleanForumName = forumName.hasSuffix("吧") ? String(forumName.dropLast()) : forumName
+    guard !threadId.isEmpty, !cleanForumName.isEmpty else {
+      throw TiebaWriteAPIError.invalidInput("缺少帖子或贴吧信息")
+    }
+
+    var resolvedForumId = forumId
+    if resolvedForumId.isEmpty {
+      if let page = try? await TiebaThreadAPI.page(
+        threadId: threadId, page: 1, postId: nil, seeLz: false, sort: .asc
+      ), let fid = page.thread?.forumId, !fid.isEmpty {
+        resolvedForumId = fid
+      }
+    }
+    guard !resolvedForumId.isEmpty else {
+      throw TiebaWriteAPIError.invalidInput("缺少贴吧 ID，请刷新帖子后重试")
+    }
+
+    var finalContent = trimmed
+    if let targetName = replyUserName?.trimmingCharacters(in: .whitespacesAndNewlines),
+       !targetName.isEmpty,
+       !finalContent.hasPrefix("回复 \(targetName)")
+    {
+      finalContent = "回复 \(targetName) :\(finalContent)"
+    }
+
+    let nameShow = TiebaSession.currentAccount()?.displayName ?? ""
+    let cleanQuoteId = (quotePostId?.isEmpty == false) ? quotePostId : nil
+    let cleanSubPostId = (replySubPostId?.isEmpty == false) ? replySubPostId : nil
+    let isThreadReply = cleanQuoteId == nil
+
+    func sendOnce(tbs: String) async throws -> Tieba_Write_AddPostResponse {
+      let data = try await TiebaSocialAPI.signedProtoPost(
+        path: "/c/c/post/add",
+        cmd: "309731&format=protobuf",
+        tbs: tbs
+      ) { common in
+        var payload = Tieba_Write_AddPostRequestData()
+        payload.common = common
+        payload.tbs = tbs
+        payload.anonymous = "1"
+        payload.barrageTime = isThreadReply ? "0" : nil
+        payload.canNoForum = "0"
+        payload.content = finalContent
+        payload.entranceType = "0"
+        payload.fid = resolvedForumId
+        payload.floorNum = (floorNumber ?? 0) > 0 ? String(floorNumber ?? 0) : "0"
+        payload.kw = cleanForumName
+        payload.isAd = "0"
+        payload.isAddition = "0"
+        payload.isBarrage = "0"
+        payload.isFeedback = "0"
+        payload.isGiftpost = "0"
+        payload.isPictxt = "0"
+        payload.isShowBless = 0
+        payload.isTwzhiboThread = "0"
+        payload.nameShow = nameShow
+        payload.newVcode = "1"
+        if isThreadReply {
+          payload.postFrom = "13"
+          payload.vFid = ""
+          payload.vFname = ""
+        } else if cleanSubPostId == nil {
+          payload.postFrom = "0"
+        }
+        payload.quoteID = cleanQuoteId
+        payload.repostid = cleanQuoteId
+        payload.subPostID = cleanSubPostId
+        payload.showCustomFigure = 0
+        payload.takephotoNum = "0"
+        payload.tid = threadId
+        payload.vcode = vcode ?? ""
+        payload.vcodeMd5 = vcodeMD5 ?? ""
+        payload.vcodeType = vcodeType ?? ""
+        payload.vcodeTag = "12"
+
+        var wrapper = Tieba_Write_AddPostRequest()
+        wrapper.data = payload
+        return wrapper
+      }
+      return try Tieba_Write_AddPostResponse(serializedBytes: data)
+    }
+
+    var tbs = try await TiebaSession.requireTbs()
+    var response = try await sendOnce(tbs: tbs)
+    if let err = response.error, shouldRetryWithFreshTbs(code: err.errorCode, message: err.errorMsg) {
+      if let refreshed = try? await TiebaSession.refreshTbs(), !refreshed.isEmpty, refreshed != tbs {
+        tbs = refreshed
+        response = try await sendOnce(tbs: tbs)
+      }
+    }
+
+    try validateProtoWriteResponse(
+      error: response.error,
+      info: response.data?.info,
+      anti: response.data?.anti
+    )
+
+    let pid = response.data?.pid ?? ""
+    let tid = (response.data?.tid.isEmpty == false) ? response.data!.tid : threadId
+    return ReplyResult(postId: pid, threadId: tid)
+  }
+
+  /// 发表新主题贴：`POST /c/c/thread/add?cmd=309730&format=protobuf`。
+  static func addThread(
+    forumId: String,
+    forumName: String,
+    title: String,
+    content: String,
+    vcode: String? = nil,
+    vcodeMD5: String? = nil,
+    vcodeType: String? = nil
+  ) async throws -> NewThreadResult {
+    let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedContent = content.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedTitle.isEmpty || !trimmedContent.isEmpty else {
+      throw TiebaWriteAPIError.invalidInput("请输入标题或正文内容")
+    }
+    let cleanForumName = forumName.hasSuffix("吧") ? String(forumName.dropLast()) : forumName
+    guard !forumId.isEmpty, !cleanForumName.isEmpty else {
+      throw TiebaWriteAPIError.invalidInput("缺少贴吧信息，请刷新吧页后重试")
+    }
+
+    let nameShow = TiebaSession.currentAccount()?.displayName ?? ""
+
+    func sendOnce(tbs: String) async throws -> Tieba_Write_AddThreadResponse {
+      let data = try await TiebaSocialAPI.signedProtoPost(
+        path: "/c/c/thread/add",
+        cmd: "309730&format=protobuf",
+        tbs: tbs
+      ) { common in
+        var payload = Tieba_Write_AddThreadRequestData()
+        payload.common = common
+        payload.tbs = tbs
+        payload.anonymous = "1"
+        payload.canNoForum = "0"
+        payload.isFeedback = "0"
+        payload.takephotoNum = "0"
+        payload.entranceType = "0"
+        payload.vcode = vcode ?? ""
+        payload.vcodeMd5 = vcodeMD5 ?? ""
+        payload.vcodeType = vcodeType ?? ""
+        payload.vcodeTag = "12"
+        payload.newVcode = "1"
+        payload.content = trimmedContent
+        payload.fid = forumId
+        payload.kw = cleanForumName
+        payload.isHide = "0"
+        payload.title = trimmedTitle
+        payload.isNtitle = trimmedTitle.isEmpty ? "1" : "0"
+        payload.isLocation = "0"
+        payload.nameShow = nameShow
+        payload.isPictxt = "0"
+        payload.showCustomFigure = 0
+        payload.isShowBless = 0
+
+        var wrapper = Tieba_Write_AddThreadRequest()
+        wrapper.data = payload
+        return wrapper
+      }
+      return try Tieba_Write_AddThreadResponse(serializedBytes: data)
+    }
+
+    var tbs = try await TiebaSession.requireTbs()
+    var response = try await sendOnce(tbs: tbs)
+    if let err = response.error, shouldRetryWithFreshTbs(code: err.errorCode, message: err.errorMsg) {
+      if let refreshed = try? await TiebaSession.refreshTbs(), !refreshed.isEmpty, refreshed != tbs {
+        tbs = refreshed
+        response = try await sendOnce(tbs: tbs)
+      }
+    }
+
+    try validateProtoWriteResponse(
+      error: response.error,
+      info: response.data?.info,
+      anti: nil
+    )
+
+    let tid = response.data?.tid ?? ""
+    let pid = response.data?.pid ?? ""
+    return NewThreadResult(threadId: tid, postId: pid)
+  }
+
+  private static func shouldRetryWithFreshTbs(code: Int32, message: String) -> Bool {
+    guard code != 0 else { return false }
+    if code == 1 { return true }
+    let lower = message.lowercased()
+    return lower.contains("tbs") || message.contains("校验") || message.contains("刷新")
+  }
+
+  /// 校验回帖 / 发帖 Protobuf 响应：错误码 5/6 或 `need_vcode == "1"` 统一转为结构化验证码挑战。
+  private static func validateProtoWriteResponse(
+    error: Tieba_Error?,
+    info: Tieba_Write_PostAntiInfo?,
+    anti: Tieba_Write_VcodeInfo?
+  ) throws {
+    let errorCode = error?.errorCode ?? 0
+    let errorMsg = (error?.errorMsg.isEmpty == false ? error?.errorMsg : error?.userMsg) ?? ""
+
+    let md5 = !(info?.vcodeMd5.isEmpty ?? true) ? info!.vcodeMd5 : (anti?.vcodeMd5 ?? "")
+    let rawPic = !(info?.vcodePicURL.isEmpty ?? true) ? info!.vcodePicURL : (anti?.vcodePicURL ?? "")
+    let vcodeType = !(info?.vcodeType.isEmpty ?? true) ? info!.vcodeType : (anti?.vcodeType ?? "")
+    let extra = info?.vcodeExtra ?? anti?.vcodeExtra
+    let needVcode = info?.needVcode == "1"
+
+    let isVcodeError = errorCode == 5 || errorCode == 6 || needVcode
+    if isVcodeError, (!md5.isEmpty || !rawPic.isEmpty) {
+      throw TiebaWriteAPIError.captchaRequired(
+        TiebaWriteCaptchaChallenge(
+          md5: md5,
+          picURL: TiebaViewModelMapper.toHttpsImgUrl(rawPic),
+          type: vcodeType,
+          textImg: TiebaViewModelMapper.toHttpsImgUrl(extra?.textimg ?? ""),
+          slideImg: TiebaViewModelMapper.toHttpsImgUrl(extra?.slideimg ?? ""),
+          errorCode: errorCode,
+          message: errorMsg
+        )
+      )
+    }
+
+    if errorCode != 0 {
+      throw TiebaWriteAPIError.api(code: errorCode, message: errorMsg)
+    }
+  }
+
+  /// 提交帖子内投票：`POST /c/c/post/addPollPost`。
+  static func votePoll(
+    threadId: String,
+    forumId: String,
+    optionIds: [Int32]
+  ) async throws {
+    let uniqueIds = Array(Set(optionIds)).sorted()
+    guard !threadId.isEmpty, !uniqueIds.isEmpty else {
+      throw TiebaWriteAPIError.invalidInput("请先选择至少一个投票选项")
+    }
+    let snapshot = TiebaBackgroundSnapshot.shared
+    let tbs = try await TiebaSession.requireTbs()
+    let optionsValue = uniqueIds.map(String.init).joined(separator: ",")
+    var fields: [String: String] = [
+      "thread_id": threadId,
+      "options": optionsValue,
+      "tbs": tbs,
+    ]
+    if !forumId.isEmpty { fields["forum_id"] = forumId }
+    if !snapshot.stoken.isEmpty { fields["stoken"] = snapshot.stoken }
+    _ = try await TiebaSocialAPI.signedPostWrite(path: "/c/c/post/addPollPost", fields: fields)
+  }
 }

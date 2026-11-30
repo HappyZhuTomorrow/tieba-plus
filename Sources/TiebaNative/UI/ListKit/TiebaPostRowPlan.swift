@@ -31,6 +31,7 @@ struct TiebaPostRowPlanInputs {
   var video: TiebaThreadVideo?
   var videoPlaceholder: TiebaPostMediaPlaceholder?
   var audio: (src: String, duration: Double)?
+  var poll: TiebaThreadPoll? = nil
   var toolbar: TiebaPostToolbarModel?
 }
 
@@ -83,6 +84,7 @@ struct TiebaPostRowPlan {
   var videoFrame: CGRect?
   var videoPlaceholderFrame: CGRect?
   var audioFrame: CGRect?
+  var pollFrame: CGRect?
   var subPostsFrame: CGRect?
   /// 楼中楼预览框（浅底圆角矩形；无预览时为 nil）。
   var subPostsBoxFrame: CGRect?
@@ -631,6 +633,17 @@ struct TiebaPostRowPlan {
       audioFrame = CGRect(x: contentX, y: y, width: contentW, height: TiebaPostRowLayout.audioHeight)
       y += TiebaPostRowLayout.audioHeight
       gap = blockGap
+    }
+
+    // ── 帖子投票（仅主贴 .hero）──
+    if role == .hero, let poll = inputs.poll, !poll.options.isEmpty {
+      let pollHeight = TiebaThreadPollCardView.measureHeight(poll: poll, width: contentW)
+      if pollHeight > 0 {
+        flushGap()
+        pollFrame = CGRect(x: contentX, y: y, width: contentW, height: pollHeight)
+        y += pollHeight
+        gap = blockGap
+      }
     }
 
     // ── 楼中楼预览 ──

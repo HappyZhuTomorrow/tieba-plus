@@ -38,10 +38,11 @@ public enum TiebaRoute: Equatable, Hashable, Sendable {
   case forumMembers(name: String, forumId: String = "")
   case forumSearch(name: String, forumId: String = "")
 
-  // ── 搜索 / 话题 / 用户 / 记录 ──
+  // ── 搜索 / 话题 / 用户 / 记录 / 私信 ──
   case search(keyword: String = "")
   case topic(id: String, name: String)
   case user(uid: String, tab: String? = nil)
+  case directMessage(uid: String, name: String = "", portrait: String = "")
   case history(tab: String? = nil)
   case threadstore
 
@@ -81,6 +82,7 @@ public enum TiebaRoute: Equatable, Hashable, Sendable {
     case .search: return "search/index"
     case .topic: return "topic/[id]"
     case .user: return "user/[uid]"
+    case .directMessage: return "im/chat/[uid]"
     case .history: return "history"
     case .threadstore: return "threadstore"
     case .webview: return "webview"
@@ -154,6 +156,8 @@ public enum TiebaRoute: Equatable, Hashable, Sendable {
       return "/topic/\(Self.segment(id))" + Self.query([("name", name)])
     case .user(let uid, let tab):
       return "/user/\(Self.segment(uid))" + Self.query([("tab", tab)])
+    case .directMessage(let uid, _, _):
+      return "/im/chat/\(Self.segment(uid))"
     case .history(let tab):
       return "/history" + Self.query([("tab", tab)])
     case .threadstore: return "/threadstore"

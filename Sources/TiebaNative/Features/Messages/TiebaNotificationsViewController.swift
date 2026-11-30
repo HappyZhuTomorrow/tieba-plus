@@ -3,30 +3,44 @@
 // 未登录/鉴权中走状态视图；深链 tiebalite://notifications/N 选段。
 import UIKit
 
-final class TiebaNotificationsViewController: UIViewController, TiebaTabReselectable, TiebaTabRouteParamReceiving {
-  /// 分段 = TiebaTabSelector（选中/未选中两份文本交叉淡化 + 指示器跨项 lerp，见 UI/Components）。
-  private let segmented = TiebaTabSelector(items: TiebaMessageTab.allCases.map(\.title))
+final class TiebaNotificationsViewController: UIViewController, TiebaTabReselectable, TiebaTabRouteParamReceiving, TiebaNativeScreen {
+  /// 分段 = TiebaTabSelector（选中/未选中两份文本交叉淡化 + 指示器跨项 lerp + 各分类独立红点 + 双击定位未读）。
+  private let segmented = TiebaTabSelector(items: TiebaMessageTab.allCases.map(\.title) + ["私信"])
   private let container = UIView()
   private let stateView = TiebaStateContentView()
-  /// 三个列表实例常驻（UIPageViewController 装卸的是视图，VC 与滚动位置都在）。
-  private lazy var lists: [TiebaMessageListViewController] = TiebaMessageTab.allCases.map {
-    TiebaMessageListViewController(category: $0)
-  }
+  private let toastPill = TiebaPhotoBrowserPillView()
+  /// 四页常驻（回复/提到/赞 + 私信；UIPageViewController 装卸的是视图，VC 与滚动位置都在）。
+  private lazy var messagePages: [TiebaMessageListViewController] =
+    TiebaMessageTab.allCases.map { TiebaMessageListViewController(category: $0) }
+  private lazy var dmPage = TiebaDMListViewController()
+  private lazy var pages: [any TiebaNotificationsPage] = messagePages + [dmPage]
   /// 横滑分页器：系统滚动手势跟手（原手写 UISwipeGestureRecognizer 是翻页式）。
   private lazy var pager = UIPageViewController(
     transitionStyle: .scroll,
     navigationOrientation: .horizontal
   )
-  private var current: TiebaMessageListViewController?
+  private var current: (any TiebaNotificationsPage)?
   private var activeIndex = 0
   /// viewDidLoad 之前到达的深链目标段（宿主先切 tab 再投初始分段）。
   private var pendingIndex: Int?
+  /// 一键已读代际号：防止已读操作前发出的在途 counts() 回来后覆盖刚清零的红点。
+  private var markAllReadGeneration = 0
+
+  deinit {
+    NotificationCenter.default.removeObserver(self)
+  }
 
   override func viewDidLoad() {
     super.viewDidLoad()
     view.backgroundColor = TiebaChromeTheme.current.background
     segmented.select(0, animated: false)
     segmented.onSelect = { [weak self] index in self?.handleSegmentSelect(index) }
+    segmented.onDoubleTap = { [weak self] index in self?.handleSegmentDoubleTap(index) }
+    for page in messagePages {
+      page.onUnreadStateChanged = { [weak self] in
+        self?.syncUnreadBadges(updateDockBadge: true)
+      }
+    }
     stateView.isDark = TiebaChromeTheme.current.dark
     stateView.isHidden = true
     stateView.onButtonPress = { [weak self] id in
@@ -41,7 +55,7 @@ final class TiebaNotificationsViewController: UIViewController, TiebaTabReselect
     pager.view.translatesAutoresizingMaskIntoConstraints = false
     addChild(pager)
     container.addSubview(pager.view)
-    for subview in [segmented, container, stateView] as [UIView] {
+    for subview in [segmented, container, stateView, toastPill] as [UIView] {
       subview.translatesAutoresizingMaskIntoConstraints = false
       view.addSubview(subview)
     }
@@ -61,28 +75,75 @@ final class TiebaNotificationsViewController: UIViewController, TiebaTabReselect
       stateView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
       stateView.topAnchor.constraint(equalTo: segmented.bottomAnchor),
       stateView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      toastPill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+      toastPill.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
+      toastPill.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, multiplier: 0.85),
+      toastPill.widthAnchor.constraint(lessThanOrEqualToConstant: TiebaLayout.floatingMaxWidth),
     ])
     pager.didMove(toParent: self)
+    installObservers()
     // 旁听 pager 的横滑手势（UIPageViewController.gestureRecognizers 是公开 API）：
     // 拖动过程中把连续进度灌回分段，指示器跟手，不再等 didFinishAnimating 才动。
     for gesture in pager.gestureRecognizers {
       (gesture as? UIPanGestureRecognizer)?.addTarget(self, action: #selector(handlePagerPan(_:)))
     }
-    pager.setViewControllers([lists[0]], direction: .forward, animated: false)
-    current = lists[0]
+    if TiebaUserAPI.isLoggedIn {
+      applyServerCounts(TiebaMessageAPI.cachedCounts(), updateDockBadge: false)
+    }
+    pager.setViewControllers([pages[0]], direction: .forward, animated: false)
+    current = pages[0]
     applyLoginState()
     if let pendingIndex {
       self.pendingIndex = nil
       requestShow(pendingIndex)
     }
+    syncUnreadBadges(updateDockBadge: false)
+  }
+
+  private func installObservers() {
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(handleIMUnreadUpdate),
+      name: TiebaIMClient.didUpdateNotification,
+      object: nil
+    )
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(handlePolledCountsUpdate),
+      name: TiebaMessageAPI.countsDidUpdateNotification,
+      object: nil
+    )
+  }
+
+  @objc private func handleIMUnreadUpdate() {
+    syncUnreadBadges(updateDockBadge: false)
+  }
+
+  @objc private func handlePolledCountsUpdate() {
+    guard TiebaUserAPI.isLoggedIn else { return }
+    applyServerCounts(TiebaMessageAPI.cachedCounts(), updateDockBadge: false)
   }
 
   override func viewWillAppear(_ animated: Bool) {
     super.viewWillAppear(animated)
     TiebaUserAPI.refreshLoginSnapshot()
     applyLoginState()
-    if TiebaUserAPI.isLoggedIn { requestShow(activeIndex) }
+    if TiebaUserAPI.isLoggedIn {
+      applyServerCounts(TiebaMessageAPI.cachedCounts(), updateDockBadge: false)
+      requestShow(activeIndex)
+      TiebaIMClient.shared.connectAndSyncIfNeeded()
+    } else {
+      syncUnreadBadges(updateDockBadge: false)
+    }
     refreshCounts()
+  }
+
+  func screenThemeDidChange() {
+    view.backgroundColor = TiebaChromeTheme.current.background
+    stateView.isDark = TiebaChromeTheme.current.dark
+    for page in pages {
+      page.screenThemeDidChange()
+    }
   }
 
   override func viewDidLayoutSubviews() {
@@ -126,9 +187,29 @@ final class TiebaNotificationsViewController: UIViewController, TiebaTabReselect
     refreshCounts()
   }
 
-  /// 深链 tiebalite://notifications/N —— 选中对应分段（N = 0/1/2）。
+  /// 双击底栏「消息」：一键已读，清空回复/提到/赞/私信全部小红点及底栏与应用角标。
+  func tabDoubleTapped() {
+    guard TiebaUserAPI.isLoggedIn else { return }
+    markAllReadGeneration &+= 1
+    let uid = TiebaBackgroundSnapshot.shared.uid
+    if !uid.isEmpty {
+      TiebaMessageReadState.markAllReadNow(uid: uid)
+    }
+    for page in pages {
+      page.markAllReadLocally()
+    }
+    segmented.setBadges(Array(repeating: false, count: pages.count))
+    TiebaMessageAPI.markSeen(counts: .zero)
+    TiebaSceneHaptics.fire("action-success")
+    toastPill.showResult(success: true, text: "已全部标为已读")
+    Task {
+      await TiebaMessageAPI.clearServerUnread()
+    }
+  }
+
+  /// 深链 tiebalite://notifications/N —— 选中对应分段（N = 0/1/2/3）。
   func receiveInitialTab(_ index: Int) {
-    guard index >= 0, index < TiebaMessageTab.allCases.count else { return }
+    guard index >= 0, index < pages.count else { return }
     guard isViewLoaded else {
       pendingIndex = index
       return
@@ -146,14 +227,29 @@ final class TiebaNotificationsViewController: UIViewController, TiebaTabReselect
   private var pendingShowIndex: Int?
 
   private func handleSegmentSelect(_ index: Int) {
-    guard index >= 0, index < lists.count else { return }
+    guard index >= 0, index < pages.count else { return }
     TiebaSceneHaptics.fire("toggle")
     requestShow(index)
   }
 
+  /// 双击顶部分段（回复我的 / 提到我的 / 赞我的 / 私信）：切到该分段并定位到带有红点的未读消息。
+  private func handleSegmentDoubleTap(_ index: Int) {
+    guard TiebaUserAPI.isLoggedIn, index >= 0, index < pages.count else { return }
+    if index != activeIndex {
+      requestShow(index)
+    }
+    let page = pages[index]
+    if page.scrollToNextUnread() {
+      TiebaSceneHaptics.fire("toggle")
+    } else {
+      TiebaSceneHaptics.fire("press")
+      toastPill.showResult(success: false, text: "当前分类无未读消息")
+    }
+  }
+
   /// 请求换页：能开就开；开不了只挂起「另一个目标」，正在去同一个目标就直接丢。
   private func requestShow(_ index: Int) {
-    guard index >= 0, index < lists.count else { return }
+    guard index >= 0, index < pages.count else { return }
     guard !structureTransitionInFlight else {
       if index != activeIndex { pendingShowIndex = index }
       return
@@ -171,12 +267,12 @@ final class TiebaNotificationsViewController: UIViewController, TiebaTabReselect
 
   /// 单实例常驻：切换只换视图，子 VC 与其滚动位置/数据都常驻。
   private func performShow(_ index: Int) {
-    guard index >= 0, index < lists.count else { return }
+    guard index >= 0, index < pages.count else { return }
     segmented.select(index, animated: true)
     let previous = activeIndex
     activeIndex = index
     guard TiebaUserAPI.isLoggedIn else { return }
-    let next = lists[index]
+    let next = pages[index]
     if next !== current {
       // 手势还在进行中就被换页请求打断：先把系统滚动手势取消掉（上游 :732-735 的三行）。
       TiebaScrollGestureHandoff.cancelInFlightScroll(resolvedPagerScrollView())
@@ -232,8 +328,8 @@ final class TiebaNotificationsViewController: UIViewController, TiebaTabReselect
       return
     }
     if current == nil {
-      pager.setViewControllers([lists[activeIndex]], direction: .forward, animated: false)
-      current = lists[activeIndex]
+      pager.setViewControllers([pages[activeIndex]], direction: .forward, animated: false)
+      current = pages[activeIndex]
     }
   }
 
@@ -250,10 +346,39 @@ final class TiebaNotificationsViewController: UIViewController, TiebaTabReselect
   private func refreshCounts() {
     guard TiebaUserAPI.isLoggedIn, !countsInFlight else { return }
     countsInFlight = true
+    let generation = markAllReadGeneration
     Task { @MainActor in
       defer { countsInFlight = false }
       guard let counts = try? await TiebaMessageAPI.counts() else { return }
-      TiebaMessageAPI.markSeen(counts: counts)
+      guard generation == markAllReadGeneration else { return }
+      applyServerCounts(counts, updateDockBadge: true)
+    }
+  }
+
+  private func applyServerCounts(_ counts: TiebaNotificationCounts, updateDockBadge: Bool) {
+    for (index, page) in messagePages.enumerated() {
+      let count = counts.count(for: page.category)
+      page.applyServerUnreadHint(count, isCurrentlyVisible: index == activeIndex)
+    }
+    syncUnreadBadges(updateDockBadge: updateDockBadge)
+  }
+
+  private func syncUnreadBadges(updateDockBadge: Bool) {
+    guard TiebaUserAPI.isLoggedIn else {
+      segmented.setBadges(Array(repeating: false, count: pages.count))
+      return
+    }
+    let replyUnread = messagePages[0].effectiveUnreadCount
+    let atUnread = messagePages[1].effectiveUnreadCount
+    let agreeUnread = messagePages[2].effectiveUnreadCount
+    let dmUnread = TiebaIMClient.shared.totalUnreadCount()
+    segmented.setBadges([replyUnread > 0, atUnread > 0, agreeUnread > 0, dmUnread > 0])
+    if updateDockBadge {
+      var effective = TiebaNotificationCounts()
+      effective.reply = replyUnread
+      effective.at = atUnread
+      effective.agree = agreeUnread
+      TiebaMessageAPI.markSeen(counts: effective)
     }
   }
 }
@@ -265,20 +390,18 @@ extension TiebaNotificationsViewController: UIPageViewControllerDataSource {
     _ pageViewController: UIPageViewController,
     viewControllerBefore viewController: UIViewController
   ) -> UIViewController? {
-    guard let list = viewController as? TiebaMessageListViewController,
-      let index = lists.firstIndex(where: { $0 === list }), index > 0
+    guard let index = pages.firstIndex(where: { $0 === viewController }), index > 0
     else { return nil }
-    return lists[index - 1]
+    return pages[index - 1]
   }
 
   func pageViewController(
     _ pageViewController: UIPageViewController,
     viewControllerAfter viewController: UIViewController
   ) -> UIViewController? {
-    guard let list = viewController as? TiebaMessageListViewController,
-      let index = lists.firstIndex(where: { $0 === list }), index < lists.count - 1
+    guard let index = pages.firstIndex(where: { $0 === viewController }), index < pages.count - 1
     else { return nil }
-    return lists[index + 1]
+    return pages[index + 1]
   }
 }
 
@@ -299,13 +422,14 @@ extension TiebaNotificationsViewController: UIPageViewControllerDelegate {
     transitionCompleted completed: Bool
   ) {
     if completed,
-      let list = pageViewController.viewControllers?.first as? TiebaMessageListViewController,
-      let index = lists.firstIndex(where: { $0 === list }) {
+      let vc = pageViewController.viewControllers?.first,
+      let index = pages.firstIndex(where: { $0 === vc }) {
+      let page = pages[index]
       activeIndex = index
-      current = list
+      current = page
       TiebaSceneHaptics.fire("toggle")
-      list.loadIfNeeded()
-      list.handleBecameVisible()
+      page.loadIfNeeded()
+      page.handleBecameVisible()
     }
     // completed = false（没拖过半、松手弹回）时连续位置停在半路，这一句负责滑回原位。
     segmented.select(activeIndex, animated: true)

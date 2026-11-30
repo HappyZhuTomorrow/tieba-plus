@@ -7,6 +7,7 @@ import UIKit
 /// 把动作交给帖子页（原 DeviceEventEmitter 通道的原生替身）。
 final class TiebaThreadMoreViewController: UIViewController {
   private let threadId: String
+  private let canDelete: Bool
   private let seeLz: Bool
   private let sort: TiebaThreadSort
   private let form = TiebaFormListView(frame: .zero)
@@ -15,6 +16,7 @@ final class TiebaThreadMoreViewController: UIViewController {
 
   init(threadId: String, canDelete: Bool, seeLz: Bool, sort: TiebaThreadSort) {
     self.threadId = threadId
+    self.canDelete = canDelete
     self.seeLz = seeLz
     self.sort = sort
     super.init(nibName: nil, bundle: nil)
@@ -70,20 +72,45 @@ final class TiebaThreadMoreViewController: UIViewController {
         selected: option == sort
       )
     }
-    var actions = [
+    let actions = [
       TiebaFormRow(
         id: "share",
         kind: .link,
         title: "分享",
         icon: "square.and.arrow.up",
         iconTint: TiebaFormColor.resolve("#0A84FF")
-      )
+      ),
+      TiebaFormRow(
+        id: "copyLink",
+        kind: .link,
+        title: "复制链接",
+        icon: "link",
+        iconTint: TiebaFormColor.resolve("#0A84FF")
+      ),
     ]
-    return [
+    var result = [
       TiebaFormSection(title: "浏览", rows: browsing),
       TiebaFormSection(title: "排序", rows: sortRows),
       TiebaFormSection(title: "分享", rows: actions),
     ]
+    if canDelete {
+      result.append(
+        TiebaFormSection(
+          title: "管理",
+          rows: [
+            TiebaFormRow(
+              id: "delete",
+              kind: .link,
+              title: "删除帖子",
+              icon: "trash",
+              iconTint: .systemRed,
+              destructive: true
+            )
+          ]
+        )
+      )
+    }
+    return result
   }
 
   /// 收起转场已结束（viewDidDisappear 在 dismiss 动画完成后才到）才把动作交给
@@ -101,6 +128,8 @@ final class TiebaThreadMoreViewController: UIViewController {
     case "seeLz": pendingAction = .seeLz
     case "jump": pendingAction = .jump
     case "share": pendingAction = .share
+    case "copyLink": pendingAction = .copyLink
+    case "delete": pendingAction = .delete
     default: break
     }
     TiebaNavigator.shared.dismissPresented(animated: true)

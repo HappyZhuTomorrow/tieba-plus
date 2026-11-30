@@ -435,6 +435,26 @@ public final class TiebaKindListContentView: UIView {
     }
   }
 
+  public func scrollToItem(at index: Int, animated: Bool) {
+    let total = collectionView.numberOfItems(inSection: 0)
+    guard index >= 0, index < total else { return }
+    let indexPath = IndexPath(item: index, section: 0)
+    collectionView.layoutIfNeeded()
+    if let attrs = collectionView.collectionViewLayout.layoutAttributesForItem(at: indexPath) {
+      let minY = -collectionView.adjustedContentInset.top
+      let maxY = max(
+        minY,
+        collectionView.contentSize.height + collectionView.adjustedContentInset.bottom - collectionView.bounds.height
+      )
+      let targetY = min(max(attrs.frame.minY - collectionView.adjustedContentInset.top, minY), maxY)
+      withoutScrollCallbacks {
+        collectionView.setContentOffset(CGPoint(x: 0, y: targetY), animated: animated)
+      }
+    } else {
+      collectionView.scrollToItem(at: indexPath, at: .top, animated: animated)
+    }
+  }
+
   // MARK: 在显页保活 / 缺页自愈
 
   /// 保活当前页——仅当挂在窗口上（= 确实在显示）。首次布局前 setPage 很常见，

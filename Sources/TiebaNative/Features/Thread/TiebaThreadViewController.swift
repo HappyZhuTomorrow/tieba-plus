@@ -225,15 +225,19 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
         self.list.endRefreshing()
       }
       do {
+        let targetPostId = self.isUserRefresh ? nil : self.postId
         let page = try await TiebaThreadAPI.page(
           threadId: self.threadId,
           page: 1,
-          postId: self.postId,
+          postId: targetPostId,
           seeLz: self.seeLz,
           sort: self.sort,
-          // 首次进入 / 返回本页：先拿缓存，命中即出内容（SWR 再后台补新）。
-          // 只有下拉刷新才绕过缓存。
-          preferCache: !self.isUserRefresh
+          // 首次进入 / 返回本页：先拿缓存，命中即出内容；若缓存过期或评论缺失，
+          // onRevalidated 在后台拉取完成后直接把最新回复更新到当前页面。
+          preferCache: !self.isUserRefresh,
+          onRevalidated: { [weak self] refreshed in
+            self?.apply(refreshed, replacing: true, generation: generation, keepMain: false)
+          }
         )
         self.apply(page, replacing: true, generation: generation)
         if generation == self.loadGeneration, self.isUserRefresh {
@@ -368,6 +372,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
     keepMain: Bool = false
   ) {
     guard generation == loadGeneration else { return }
+    let hadNoReplies = posts.isEmpty
     var trimmed = false
     if replacing {
       thread = page.thread ?? thread
@@ -404,13 +409,8 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
     } else {
       showList()
       list.footerState = posts.isEmpty ? .empty : (hasMore ? .more : .none)
-      // ⚠️ 只有"整页替换"才换页键。loadMore 是**追加**：换键 = 快照里所有
-      // item 标识 (pageKey#index) 全变 → TiebaKindListView 走 applySnapshotUsingReloadData，
-      // 可见楼层 cell 全部回收重建（每行 UITextView 全文重排 10-30ms、图片请求重发、
-      // 可见 GIF 从第 0 帧重播、滚动位置可能弹动）。
-      // 同页键 + 行数变化走的是另一条路（TiebaKindListView.setPage 的 isSamePage 分支）：
-      // diff 追加 + 可见行重配 → 页码等行内内容照样刷新，但 cell 不重建。
-      publish(fresh: (replacing && !keepMain) || trimmed)
+      let repliesJustAppeared = hadNoReplies && !posts.isEmpty
+      publish(fresh: (replacing && !keepMain) || trimmed || repliesJustAppeared)
     }
     floatingBar.configure(
       hasAgree: thread?.hasAgree ?? false,
@@ -444,13 +444,13 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
 
   override var driverKeyPrefix: String { "thread-\(threadId)" }
 
-  /// 后台测量结果盒：prepare 在 detached 上写、land 在主线程读；两者在**同一个 Task 内
-  /// 顺序 await**（写在前、读在后），不存在并发访问 —— 这是 @unchecked Sendable 的论据。
-  private final class PreparedThreadPage: @unchecked Sendable {
-    var models: [TiebaPostRowModel] = []
-    var posts: [TiebaThreadPost] = []
-    var identities: [TiebaRowDiff.Entry.Identity] = []
-    var fingerprints: [String: String] = [:]
+  /// 后台测量结果快照：用 TiebaMutex 保护，避免 `updateWidth` / `republishCurrentPage`
+  /// 重跑 `prepare` 时与并发任务争抢同一个可变盒。
+  private struct PreparedThreadSnapshot: @unchecked Sendable {
+    let models: [TiebaPostRowModel]
+    let posts: [TiebaThreadPost]
+    let identities: [TiebaRowDiff.Entry.Identity]
+    let fingerprints: [String: String]
   }
 
   /// 行模型构建 + 两族度量。
@@ -467,12 +467,14 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
     // 换键是整页 reload，而那恰好发生在"滚到底加载下一页"这一刻。
     let previousIds = lastPublishedModels.map(\.post.id)
     let appendOnly =
-      !previousIds.isEmpty
+      !fresh
+      && !previousIds.isEmpty
       && source.count >= previousIds.count
       && zip(source, previousIds).allSatisfy { $0.id == $1 }
     let threadAuthorId = thread?.authorId ?? ""
     let forumName = thread?.forumName ?? ""
     let threadTitle = thread?.title ?? ""
+    let threadPoll = thread?.poll
     let mainId = mainPost?.id
     // 进帖转场的配对 id 在跨域之前算好（detached 块里不读 self）。
     let heroThreadId = threadId
@@ -492,9 +494,14 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
     let previousWidth = lastPublishedWidth
     let previousToolbar = lastPublishedToolbar
     // 页码**不进**指纹：翻页只改工具栏那行文案，主贴行的行高/plan/正文都不变。
-    // 进了指纹就是每翻一页把主贴卡重建 + 重测一次（正文一次完整 CoreText 排版）。
-    let toolbarFingerprint = "\(toolbar.replyNum)|\(toolbar.seeLz)|\(toolbar.sort.rawValue)"
-    let box = PreparedThreadPage()
+    // 投票状态变化必须触发主贴重建（投票后计数/进度条/提交按钮高度都会变）。
+    let pollFingerprint = threadPoll.map { poll in
+      let counts = poll.options.map { "\($0.id):\($0.num)" }.joined(separator: ",")
+      let chosen = poll.polledIds.sorted().map(String.init).joined(separator: ",")
+      return "\(poll.isPolled)|\(poll.totalNum)|\(chosen)|\(counts)"
+    } ?? ""
+    let toolbarFingerprint = "\(toolbar.replyNum)|\(toolbar.seeLz)|\(toolbar.sort.rawValue)|\(pollFingerprint)"
+    let box = TiebaMutex<PreparedThreadSnapshot?>(nil)
     driver.publishPrepared(fresh: fresh, appendOnly: appendOnly) { key, width in
       var models: [TiebaPostRowModel] = []
       var kept: [TiebaThreadPost] = []
@@ -539,29 +546,33 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
           title: threadTitle,
           // 进帖转场的目标端：只有主贴卡参与配对（回复卡不配对，避免与
           // 列表里的行抢同一个 id）。
-          heroThreadId: isMain ? heroThreadId : nil
+          heroThreadId: isMain ? heroThreadId : nil,
+          poll: isMain ? threadPoll : nil
         ))
         kept.append(post)
       }
-      box.models = models
-      box.posts = kept
-      box.identities = identities
-      box.fingerprints = fingerprints
+      let snapshot = PreparedThreadSnapshot(
+        models: models,
+        posts: kept,
+        identities: identities,
+        fingerprints: fingerprints
+      )
+      box.withLock { $0 = snapshot }
     } land: { [weak self] key in
-      guard let self else { return }
-      self.rowPosts = box.posts
-      self.lastPublishedModels = box.models
-      self.lastPublishedFingerprints = box.fingerprints
+      guard let self, let snapshot = box.withLock({ $0 }) else { return }
+      self.rowPosts = snapshot.posts
+      self.lastPublishedModels = snapshot.models
+      self.lastPublishedFingerprints = snapshot.fingerprints
       self.lastPublishedWidth = self.driver.publishedWidth
       self.lastPublishedToolbar = toolbarFingerprint
       // 复用主贴行时把新页码就地写回模型：主贴行沿用同一实例，行视图的 apply 会按身份
       // 提前返回，页码只能走「就地更新 + 只刷工具栏」；写回放在 MainActor 上，
       // 避免后台测量线程去动行视图已经持有的模型。
-      if let main = box.models.first(where: { $0.isMain }) { main.updateToolbar(toolbar) }
-      TiebaPostRowMetrics.shared.prepare(pageKey: key, models: box.models)
+      if let main = snapshot.models.first(where: { $0.isMain }) { main.updateToolbar(toolbar) }
+      TiebaPostRowMetrics.shared.prepare(pageKey: key, models: snapshot.models)
       TiebaKindRowPages.shared.publish(
-        pageKey: key, kinds: Array(repeating: .post, count: box.models.count))
-      self.list.setPage(pageKey: key, identities: box.identities)
+        pageKey: key, kinds: Array(repeating: .post, count: snapshot.models.count))
+      self.list.setPage(pageKey: key, identities: snapshot.identities)
       // 主贴行（下标 0）的模型实例没换，重配时 apply 直接返回 —— 页码必须显式只刷工具栏，
       // 否则翻页后工具栏还停在上一个页码。
       self.list.refreshToolbar(index: 0)
@@ -620,11 +631,18 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
       share(post: post)
     case .copyLink:
       copyLink(postId: post.id)
+    case .reply:
+      if post.id == mainPost?.id {
+        openReplyToThread()
+      } else {
+        openReplyToFloor(post)
+      }
     case .delete:
-      // 本 App 只读，不提供删除写的入口；旧事件保留兼容但无动作。
-      break
+      confirmDelete(post: post)
     case .subPosts:
       openSubPosts(post)
+    case .votePoll(let optionIds):
+      submitPollVote(optionIds: optionIds)
     case .image(let mediaIndex, let rect):
       openImageBrowser(post: post, index: mediaIndex, rect: rect)
     case .link(let url):
@@ -645,9 +663,9 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
 
   private func handleBarAction(_ action: TiebaThreadFloatingBar.Action) {
     switch action {
-    case .copyLink:
+    case .reply:
       TiebaSceneHaptics.fire("press")
-      copyLink(postId: nil)
+      openReplyToThread()
     case .agree:
       guard let thread else { return }
       agreeThread(thread)
@@ -684,6 +702,10 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
       presentJumpDialog()
     case .share:
       share(post: nil)
+    case .copyLink:
+      copyLink(postId: nil)
+    case .delete:
+      confirmDeleteThread()
     }
   }
 
@@ -868,7 +890,8 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
           forumName: current.forumName,
           containerWidth: current.containerWidth,
           title: current.sourceTitle,
-          heroThreadId: current.heroThreadId
+          heroThreadId: current.heroThreadId,
+          poll: current.poll
         )
       }.value
       guard self.pageKey == key else { return }
@@ -1017,5 +1040,154 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
       self.jump(to: page)
     })
     presenterViewController.present(alert, animated: true)
+  }
+
+  // MARK: - 写操作：回复 / 删除 / 投票
+
+  private func openReplyToThread() {
+    guard requireLogin() else { return }
+    let forumId = thread?.forumId ?? ""
+    let forumName = thread?.forumName ?? knownSnapshot?.forumName ?? ""
+    let title = thread?.title ?? ""
+    let composer = TiebaReplyComposerViewController(
+      target: .thread(forumId: forumId, forumName: forumName, threadId: threadId, threadTitle: title)
+    ) { [weak self] _ in
+      guard let self else { return }
+      self.pill.showResult(success: true, text: "回复成功")
+      self.isUserRefresh = true
+      self.reloadReplies()
+    }
+    presenterViewController.present(composer, animated: true)
+  }
+
+  private func openReplyToFloor(_ post: TiebaThreadPost) {
+    guard requireLogin() else { return }
+    let forumId = thread?.forumId ?? ""
+    let forumName = thread?.forumName ?? knownSnapshot?.forumName ?? ""
+    let composer = TiebaReplyComposerViewController(
+      target: .floor(
+        forumId: forumId,
+        forumName: forumName,
+        threadId: threadId,
+        quotePostId: post.id,
+        floorNumber: post.floor > 0 ? post.floor : nil,
+        replySubPostId: nil,
+        replyUserName: nil
+      )
+    ) { [weak self] _ in
+      guard let self else { return }
+      self.pill.showResult(success: true, text: "回复成功")
+      self.isUserRefresh = true
+      self.reloadReplies()
+    }
+    presenterViewController.present(composer, animated: true)
+  }
+
+  private func confirmDelete(post: TiebaThreadPost) {
+    guard requireLogin() else { return }
+    let isMain = post.id == mainPost?.id
+    if isMain {
+      confirmDeleteThread()
+      return
+    }
+    let alert = UIAlertController(
+      title: "删除回复",
+      message: "确定要删除这条回复吗？删除后无法恢复。",
+      preferredStyle: .alert
+    )
+    alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+    alert.addAction(UIAlertAction(title: "删除", style: .destructive) { [weak self] _ in
+      self?.performDelete(postId: post.id)
+    })
+    presenterViewController.present(alert, animated: true)
+  }
+
+  private func confirmDeleteThread() {
+    guard requireLogin() else { return }
+    let alert = UIAlertController(
+      title: "删除帖子",
+      message: "确定要删除整篇帖子吗？删除后无法恢复。",
+      preferredStyle: .alert
+    )
+    alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+    alert.addAction(UIAlertAction(title: "删除", style: .destructive) { [weak self] _ in
+      self?.performDelete(postId: nil)
+    })
+    presenterViewController.present(alert, animated: true)
+  }
+
+  private func performDelete(postId: String?) {
+    let key = "delete:\(postId ?? "thread")"
+    guard runOnce(key) else { return }
+    let forumId = thread?.forumId ?? ""
+    let forumName = thread?.forumName ?? knownSnapshot?.forumName ?? ""
+    pill.show(text: "正在删除…", progress: nil)
+    Task { @MainActor in
+      defer { finishOnce(key) }
+      do {
+        try await TiebaThreadActionAPI.delete(
+          threadId: threadId,
+          forumId: forumId,
+          forumName: forumName,
+          postId: postId
+        )
+        TiebaSceneHaptics.fire("action-success")
+        if let postId {
+          posts.removeAll { $0.id == postId }
+          if var currentThread = thread, currentThread.replyNum > 0 {
+            currentThread.replyNum -= 1
+            thread = currentThread
+          }
+          publish(fresh: false)
+          pill.showResult(success: true, text: "已删除回复")
+        } else {
+          pill.showResult(success: true, text: "已删除帖子")
+          _ = TiebaNavigator.shared.goBack()
+        }
+      } catch {
+        TiebaSceneHaptics.fire("action-fail")
+        let detail = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        pill.showResult(success: false, text: detail.isEmpty ? "删除失败" : detail)
+      }
+    }
+  }
+
+  private func submitPollVote(optionIds: [Int32]) {
+    guard requireLogin(), var currentThread = thread, var poll = currentThread.poll else { return }
+    guard !poll.isPolled, !poll.isClosed, runOnce("pollVote") else { return }
+    let previousPoll = poll
+    poll.isPolled = true
+    poll.polledIds = Set(optionIds)
+    poll.totalNum += 1
+    poll.totalPoll += Int64(optionIds.count)
+    for index in poll.options.indices where poll.polledIds.contains(poll.options[index].id) {
+      poll.options[index].num += 1
+    }
+    currentThread.poll = poll
+    thread = currentThread
+    publish(fresh: false)
+
+    let forumId = currentThread.forumId
+    Task { @MainActor in
+      defer { finishOnce("pollVote") }
+      do {
+        try await TiebaThreadActionAPI.votePoll(
+          threadId: threadId,
+          forumId: forumId,
+          optionIds: optionIds
+        )
+        TiebaSceneHaptics.fire("action-success")
+        pill.showResult(success: true, text: "投票成功")
+      } catch {
+        if var rollbackThread = self.thread {
+          rollbackThread.poll = previousPoll
+          self.thread = rollbackThread
+          self.publish(fresh: false)
+        }
+        TiebaSceneHaptics.fire("action-fail")
+        let detail = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        pill.showResult(success: false, text: detail.isEmpty ? "投票失败" : detail)
+      }
+    }
   }
 }

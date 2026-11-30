@@ -29,17 +29,21 @@ enum TiebaTabIndicator {
   }
 }
 
-final class TiebaTabSelector: UISegmentedControl {
+final class TiebaTabSelector: UISegmentedControl, UIGestureRecognizerDelegate {
   /// 连续位置：i = 第 i 项完全选中，i+0.5 = i 与 i+1 各半。指示器与两份文本都由它推导。
   private(set) var switchPosition: CGFloat = 0
   /// 点选后指示器滑到目标项的时长。
   var slideDuration: Double = 0.25
   /// 选中项回调（系统 .valueChanged 之后）。
   var onSelect: ((Int) -> Void)?
+  /// 双击任意分段回调（含已选中分段）。
+  var onDoubleTap: ((Int) -> Void)?
 
   /// 指示器（唯一可见的选中底：系统那块被设成透明）。
   private let indicator = UIView()
   private var labels: [(normal: UILabel, selected: UILabel)] = []
+  private var badgeDots: [UIView] = []
+  private var badgeStates: [Bool] = []
   private var positionAnimator: TiebaDisplayLinkAnimator?
   /// 正在滑向的目标项（同一目标重复 select 不重启动画）。
   private var animatingTarget: Int?
@@ -81,8 +85,25 @@ final class TiebaTabSelector: UISegmentedControl {
       labels.append((normal, selected))
       addSubview(normal)
       addSubview(selected)
+
+      let dot = UIView()
+      dot.backgroundColor = .systemRed
+      dot.isUserInteractionEnabled = false
+      dot.isHidden = true
+      dot.clipsToBounds = true
+      badgeDots.append(dot)
+      badgeStates.append(false)
+      addSubview(dot)
     }
     addTarget(self, action: #selector(handleValueChanged), for: .valueChanged)
+
+    let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
+    doubleTap.numberOfTapsRequired = 2
+    doubleTap.cancelsTouchesInView = false
+    doubleTap.delaysTouchesBegan = false
+    doubleTap.delaysTouchesEnded = false
+    doubleTap.delegate = self
+    addGestureRecognizer(doubleTap)
   }
 
   @available(*, unavailable)
@@ -153,6 +174,17 @@ final class TiebaTabSelector: UISegmentedControl {
     applyPosition()
   }
 
+  /// 批量更新各分段右上角未读小红点显隐。
+  func setBadges(_ visible: [Bool]) {
+    for index in badgeDots.indices {
+      let show = index < visible.count ? visible[index] : false
+      if badgeStates[index] != show {
+        badgeStates[index] = show
+        badgeDots[index].isHidden = !show
+      }
+    }
+  }
+
   // MARK: - 几何
 
   override func layoutSubviews() {
@@ -160,17 +192,30 @@ final class TiebaTabSelector: UISegmentedControl {
     let count = numberOfSegments
     guard count > 0, bounds.width > 0 else { return }
     let each = bounds.width / CGFloat(count)
+    let dotSize: CGFloat = 7
     for (index, pair) in labels.enumerated() {
       let rect = CGRect(x: CGFloat(index) * each, y: 0, width: each, height: bounds.height)
       pair.normal.frame = rect
       pair.selected.frame = rect
+      if index < badgeDots.count {
+        let textSize = pair.normal.intrinsicContentSize
+        let clampedTextWidth = min(textSize.width, max(each - 12, 0))
+        let dotX = min(rect.midX + clampedTextWidth / 2 + 2, rect.maxX - dotSize - 5)
+        let dotY = max(rect.midY - textSize.height / 2 - 1, 5)
+        let dot = badgeDots[index]
+        dot.frame = CGRect(x: dotX, y: dotY, width: dotSize, height: dotSize)
+        dot.layer.cornerRadius = dotSize / 2
+      }
     }
-    // 系统在选中态变化时会插自己的子视图：每趟布局把指示器与两份文本重新提到最上
-    //（只调自己加的这三个视图的 z 序，不碰系统的层级结构）。
+    // 系统在选中态变化时会插自己的子视图：每趟布局把指示器、两份文本与红点重新提到最上
+    //（只调自己加的视图的 z 序，不碰系统的层级结构）。
     bringSubviewToFront(indicator)
     for pair in labels {
       bringSubviewToFront(pair.normal)
       bringSubviewToFront(pair.selected)
+    }
+    for dot in badgeDots {
+      bringSubviewToFront(dot)
     }
     applyPosition()
   }
@@ -208,5 +253,21 @@ final class TiebaTabSelector: UISegmentedControl {
     guard index >= 0, index < numberOfSegments else { return }
     select(index, animated: true)
     onSelect?(index)
+  }
+
+  @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+    guard gesture.state == .ended, numberOfSegments > 0, bounds.width > 0 else { return }
+    let point = gesture.location(in: self)
+    guard bounds.contains(point) else { return }
+    let each = bounds.width / CGFloat(numberOfSegments)
+    let index = min(max(Int(point.x / each), 0), numberOfSegments - 1)
+    onDoubleTap?(index)
+  }
+
+  func gestureRecognizer(
+    _ gestureRecognizer: UIGestureRecognizer,
+    shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+  ) -> Bool {
+    true
   }
 }

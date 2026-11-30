@@ -82,6 +82,7 @@ final class TiebaPostRowModel: @unchecked Sendable {
   let video: TiebaThreadVideo?
   let videoPlaceholder: TiebaPostMediaPlaceholder?
   let audio: (src: String, duration: Double)?
+  let poll: TiebaThreadPoll?
   let forumName: String
   let showsBlockedTip: Bool
   /// 主贴卡标题（回复行为 nil）。不带前景色：颜色走 titleLabel.textColor 现取色板，
@@ -185,7 +186,8 @@ final class TiebaPostRowModel: @unchecked Sendable {
       forumName: forumName,
       containerWidth: containerWidth,
       title: sourceTitle,
-      heroThreadId: heroThreadId
+      heroThreadId: heroThreadId,
+      poll: poll
     )
   }
 
@@ -203,7 +205,8 @@ final class TiebaPostRowModel: @unchecked Sendable {
     forumName: String,
     containerWidth: CGFloat,
     title: String = "",
-    heroThreadId: String? = nil
+    heroThreadId: String? = nil,
+    poll: TiebaThreadPoll? = nil
   ) {
     self.pageKey = pageKey
     self.index = index
@@ -220,6 +223,7 @@ final class TiebaPostRowModel: @unchecked Sendable {
     self.containerWidth = TiebaLayout.quantize(containerWidth)
     self.forumName = forumName
     self.heroThreadId = heroThreadId
+    self.poll = isMain ? poll : nil
     self.images = post.images
     self.imagesHidden = preferences.hideMedia
     self.video = preferences.hideMedia || preferences.blockVideo ? nil : TiebaPostRowText.video(post)
@@ -308,6 +312,7 @@ final class TiebaPostRowModel: @unchecked Sendable {
       video: self.video,
       videoPlaceholder: self.videoPlaceholder,
       audio: self.audio,
+      poll: self.poll,
       toolbar: toolbar
     ))
     self.plan = plan
@@ -330,7 +335,9 @@ final class TiebaPostRowModel: @unchecked Sendable {
       palette: model.palette,
       forumName: model.forumName,
       containerWidth: model.containerWidth,
-      title: model.titleText?.string ?? ""
+      title: model.titleText?.string ?? "",
+      heroThreadId: model.heroThreadId,
+      poll: model.poll
     )
   }
 

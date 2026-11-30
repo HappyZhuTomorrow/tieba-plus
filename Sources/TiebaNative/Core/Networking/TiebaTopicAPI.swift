@@ -47,13 +47,15 @@ enum TiebaTopicAPI {
     )
     detail.forums = forums(from: data, info: info)
 
-    // relate_thread.thread_list 优先；话题页不做 ala_info 广告过滤（与旧 Kotlin/JS 一致）。
+    // relate_thread.thread_list 优先；永久剔除直播卡片。
     let relate = data["relate_thread"] as? [String: Any]
     let rawThreads = (relate?["thread_list"] as? [Any]) ?? (data["thread_list"] as? [Any]) ?? []
     for item in rawThreads {
       guard let raw = item as? [String: Any] else { continue }
-      let model = TiebaViewModelMapper.mapProtoThread(raw["thread_info"] ?? raw)
-      guard !model.isEmpty else { continue }
+      let source = raw["thread_info"] ?? raw
+      if TiebaViewModelMapper.isLiveThread(source) { continue }
+      let model = TiebaViewModelMapper.mapProtoThread(source)
+      guard !model.isEmpty, !TiebaViewModelMapper.isLiveThreadInfo(model) else { continue }
       detail.threads.append(model)
     }
     detail.hasMore = detail.threads.count >= 10

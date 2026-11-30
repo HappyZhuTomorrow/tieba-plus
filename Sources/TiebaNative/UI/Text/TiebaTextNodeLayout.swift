@@ -422,7 +422,7 @@ public final class TiebaTextNodeLayoutArguments {
     
 }
 
-public final class TiebaTextNodeLayout: NSObject {
+public final class TiebaTextNodeLayout: NSObject, @unchecked Sendable {
     public final class EmbeddedItem: Equatable {
         public let range: NSRange
         public let rect: CGRect

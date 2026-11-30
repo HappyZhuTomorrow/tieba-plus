@@ -93,6 +93,70 @@ final class TiebaPhotoPickerDelegate: NSObject, PHPickerViewControllerDelegate, 
   }
 }
 
+final class TiebaMultiPhotoPickerDelegate: NSObject, PHPickerViewControllerDelegate, @unchecked Sendable {
+  private struct Accumulator: Sendable {
+    var indexed: [(Int, String)] = []
+    var firstError: (any Error)?
+  }
+
+  private var completion: (@MainActor @Sendable (Result<[String], Error>) -> Void)?
+
+  init(completion: @escaping @MainActor @Sendable (Result<[String], Error>) -> Void) {
+    self.completion = completion
+  }
+
+  func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+    picker.dismiss(animated: true)
+    guard let completion else { return }
+    self.completion = nil
+    guard !results.isEmpty else {
+      DispatchQueue.main.async { completion(.success([])) }
+      return
+    }
+    let group = DispatchGroup()
+    let accumulator = TiebaMutex(Accumulator())
+
+    for (index, item) in results.enumerated() {
+      group.enter()
+      item.itemProvider.loadObject(ofClass: UIImage.self) { object, error in
+        defer { group.leave() }
+        guard let image = object as? UIImage else {
+          accumulator.withLock { state in
+            if state.firstError == nil { state.firstError = error ?? TiebaPhotoPickerError.loadFailed }
+          }
+          return
+        }
+        do {
+          guard let data = image.jpegData(compressionQuality: 0.88) else {
+            throw TiebaPhotoPickerError.encodeFailed
+          }
+          let url = TiebaPhotoPicker.uploadOutputURL(index: index)
+          try data.write(to: url, options: .atomic)
+          accumulator.withLock { state in
+            state.indexed.append((index, url.absoluteString))
+          }
+        } catch {
+          accumulator.withLock { state in
+            if state.firstError == nil { state.firstError = error }
+          }
+        }
+      }
+    }
+
+    group.notify(queue: .main) {
+      let snapshot = accumulator.withLock { $0 }
+      let ordered = snapshot.indexed.sorted { $0.0 < $1.0 }.map(\.1)
+      if !ordered.isEmpty {
+        completion(.success(ordered))
+      } else if let failure = snapshot.firstError {
+        completion(.failure(failure))
+      } else {
+        completion(.success([]))
+      }
+    }
+  }
+}
+
 @MainActor
 enum TiebaPhotoPicker {
   /// 展示中的 delegate（强持有，见 TiebaPhotoPickerDelegate 注释）。
@@ -101,12 +165,13 @@ enum TiebaPhotoPicker {
   /// 改后行为：整个枚举 @MainActor 收口 —— 静态状态天然隔离、present 只能在主线程调用；
   /// 唯一 nonisolated 的是 outputURL()（解码回调在任意队列，纯路径拼接不碰 UI 状态）。
   private static var activeDelegate: TiebaPhotoPickerDelegate?
+  private static var activeMultiDelegate: TiebaMultiPhotoPickerDelegate?
 
   /// 展示单图选择器。completion 在主线程回调；取消回空串。
   static func presentSingleImage(
     completion: @escaping @MainActor @Sendable (Result<String, Error>) -> Void
   ) {
-    guard activeDelegate == nil else {
+    guard activeDelegate == nil, activeMultiDelegate == nil else {
       completion(.failure(TiebaPhotoPickerError.alreadyPresenting))
       return
     }
@@ -135,11 +200,49 @@ enum TiebaPhotoPicker {
     host.present(picker, animated: true)
   }
 
+  /// 展示多图选择器（发帖 / 回帖配图，零相册权限，自动转码 JPEG 落缓存目录）。
+  static func presentMultipleImages(
+    maxCount: Int,
+    from presenter: UIViewController? = nil,
+    completion: @escaping @MainActor @Sendable (Result<[String], Error>) -> Void
+  ) {
+    guard maxCount > 0 else {
+      completion(.success([]))
+      return
+    }
+    guard activeDelegate == nil, activeMultiDelegate == nil else {
+      completion(.failure(TiebaPhotoPickerError.alreadyPresenting))
+      return
+    }
+    guard let host = presenter ?? TiebaTopViewController.find() else {
+      completion(.failure(TiebaPhotoPickerError.noPresenter))
+      return
+    }
+    var configuration = PHPickerConfiguration()
+    configuration.filter = .images
+    configuration.selectionLimit = maxCount
+    configuration.preferredAssetRepresentationMode = .current
+
+    let picker = PHPickerViewController(configuration: configuration)
+    let delegate = TiebaMultiPhotoPickerDelegate { result in
+      Task { @MainActor in activeMultiDelegate = nil }
+      completion(result)
+    }
+    picker.delegate = delegate
+    activeMultiDelegate = delegate
+    host.present(picker, animated: true)
+  }
+
   /// 输出路径：缓存目录 portrait_<毫秒>.jpg。上传成功后即可被系统回收，不进
   /// 文档目录（旧实现直接用相册 localUri，本仓改为落一份上传副本）。
   /// nonisolated：PHPicker 的解码回调在任意队列（见 delegate 注释），这里只拼缓存目录路径。
   nonisolated static func outputURL() -> URL {
     TiebaFileSystem.cacheDirectory
       .appendingPathComponent("portrait_\(Int(Date().timeIntervalSince1970 * 1000)).jpg")
+  }
+
+  nonisolated static func uploadOutputURL(index: Int) -> URL {
+    TiebaFileSystem.cacheDirectory
+      .appendingPathComponent("upload_\(Int(Date().timeIntervalSince1970 * 1000))_\(index)_\(UUID().uuidString.prefix(6)).jpg")
   }
 }

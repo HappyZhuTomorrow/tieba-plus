@@ -172,8 +172,9 @@ enum TiebaFeedAPI {
     }
     for raw in (root["threadInfo"] as? [Any]) ?? [] {
       guard let item = raw as? [String: Any] else { continue }
+      if TiebaViewModelMapper.isLiveThread(item) { continue }
       var row = TiebaViewModelMapper.mapProtoThread(item)
-      guard !row.isEmpty else { continue }
+      guard !row.isEmpty, !TiebaViewModelMapper.isLiveThreadInfo(row) else { continue }
       // 吧名/吧头像兜底（同 TiebaFeedRowBuilder.make：热榜行同样缺 avatar）。
       let forum = TiebaFeedRowFallback.resolve(row)
       if !forum.name.isEmpty { row["forumName"] = forum.name }
@@ -241,7 +242,10 @@ enum TiebaFeedAPI {
     // 新快照又会被判成过期。TiebaMonotonicTime 以本次开机时刻为锚，重启后仍连续，
     // 正是给这种"持久化下来的间隔"用的（同机同钟，历史值由 Date 写成也照常可比）。
     guard ts > 0, TiebaMonotonicTime.now * 1000 - ts <= snapshotMaxAge * 1000 else { return [] }
-    let visible = list.filter { ($0["threadInfo"] as? [String: Any])?["id"] is String }
+    let visible = list.filter {
+      guard let thread = $0["threadInfo"] as? [String: Any], thread["id"] is String else { return false }
+      return !TiebaViewModelMapper.isLiveThreadInfo(thread)
+    }
     // seed 行马上会被 ListKit publish；先异步发起首图 raw-data 预取。Nuke 会先查
     // DataCache 并与展示请求的无处理器依赖合并，已有数据不会重复下载。
     let imageURLs = firstImageURLs(in: visible, limit: 6)
@@ -420,6 +424,7 @@ enum TiebaFeedFilter {
     let filter = TiebaPostBlockFilter.load()
     return items.filter { item in
       guard let thread = item["threadInfo"] as? [String: Any] else { return true }
+      if TiebaViewModelMapper.isLiveThreadInfo(thread) { return false }
       if filterAds, TiebaViewModelMapper.isAdThreadInfo(thread) { return false }
       // 无效推荐卡（issue #14）：原帖/被推荐回复已被删除时，服务端仍把卡片下发，
       // 点进去只有「帖子已被删除」。这类卡对用户是无内容可看的噪声，默认隐藏；

@@ -13,6 +13,8 @@ final class TiebaThreadMoreSignal {
     case selectSort(TiebaThreadSort)
     case jump
     case share
+    case copyLink
+    case delete
   }
 
   static let shared = TiebaThreadMoreSignal()

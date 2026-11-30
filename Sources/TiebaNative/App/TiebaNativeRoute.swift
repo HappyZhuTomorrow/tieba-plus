@@ -151,6 +151,9 @@ public enum TiebaNativeRouteTable {
     // 三段 + 粉丝关注 sheet。
     case .user(let uid, let tab):
       return TiebaUserProfileViewController(uid: uid, tab: tab ?? "")
+    // 私信聊天页：原生 WebSocket 实时收发文本/表情/图片。
+    case .directMessage(let uid, let name, let portrait):
+      return TiebaChatViewController(uid: uid, name: name, portrait: portrait)
     // 浏览记录（原 src/app/history.tsx）：visit_history 表 + 日期分组信息流卡片。
     case .history(let tab):
       return TiebaHistoryViewController(tab: tab ?? "")

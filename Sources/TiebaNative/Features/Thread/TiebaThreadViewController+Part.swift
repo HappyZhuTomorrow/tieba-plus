@@ -211,11 +211,11 @@ private final class TiebaThreadForumAvatarItem: UIView {
   }
 }
 
-// MARK: - 底部浮动胶囊（原 ThreadFloatingBar：复制链接 / 帖点赞 / 收藏 / 更多）
+// MARK: - 底部浮动胶囊（回复 / 帖点赞 / 收藏 / 更多）
 
 final class TiebaThreadFloatingBar: UIView {
   enum Action {
-    case copyLink
+    case reply
     case agree
     case collect
     case more
@@ -228,7 +228,7 @@ final class TiebaThreadFloatingBar: UIView {
   /// 滚动路径绝不新建 UIVisualEffectView / mask / shadow。
   private let glass = TiebaGlassContainerView.makeEffect(clear: true)
   private let background = UIView()
-  private let copyButton = TiebaThreadFloatingBar.makeButton("link")
+  private let replyButton = TiebaThreadFloatingBar.makeButton("square.and.pencil")
   // 点赞图标与计数分开摆（计数在图标正上方，不再画进按钮里当角标）。
   private let agreeButton = TiebaThreadFloatingBar.makeButton(nil)
   private let agreeIcon = UIImageView()
@@ -279,7 +279,7 @@ final class TiebaThreadFloatingBar: UIView {
     buttonStack.axis = .horizontal
     buttonStack.distribution = .fillEqually
     buttonStack.alignment = .center
-    for button in [copyButton, agreeButton, collectButton, moreButton] {
+    for button in [replyButton, agreeButton, collectButton, moreButton] {
       button.heightAnchor.constraint(equalToConstant: 44).isActive = true
       buttonStack.addArrangedSubview(button)
     }
@@ -293,11 +293,11 @@ final class TiebaThreadFloatingBar: UIView {
     agreeCount.textAlignment = .center
     agreeCount.isUserInteractionEnabled = false
     addSubview(agreeCount)
-    copyButton.addTarget(self, action: #selector(handleCopy), for: .touchUpInside)
+    replyButton.addTarget(self, action: #selector(handleReply), for: .touchUpInside)
     agreeButton.addTarget(self, action: #selector(handleAgree), for: .touchUpInside)
     collectButton.addTarget(self, action: #selector(handleCollect), for: .touchUpInside)
     moreButton.addTarget(self, action: #selector(handleMore), for: .touchUpInside)
-    for button in [copyButton, agreeButton, collectButton, moreButton] {
+    for button in [replyButton, agreeButton, collectButton, moreButton] {
       button.addTarget(self, action: #selector(handlePressDown(_:)), for: [.touchDown, .touchDragEnter])
       button.addTarget(
         self,
@@ -335,13 +335,13 @@ final class TiebaThreadFloatingBar: UIView {
     collectButton.tintColor = isCollected ? UIColor.systemYellow : palette.text
     collectHighlight.backgroundColor = UIColor.systemYellow.withAlphaComponent(0.14)
     collectHighlight.isHidden = isCollected == false
-    copyButton.tintColor = palette.text
+    replyButton.tintColor = palette.text
     moreButton.tintColor = palette.text
     agreeCount.text = zanNum > 0 ? TiebaForumFormat.count(zanNum) : ""
     agreeCount.textColor = TiebaAccessibleColors.metadata
     // 四颗主操作键此前都没有名字：读屏只能念出无名「按钮」，点赞态又画在非交互的图标/计数上。
     // 标题随状态走，点赞/收藏另加 .selected 与计数值，读屏才拿得到当前态。
-    copyButton.accessibilityLabel = "复制链接"
+    replyButton.accessibilityLabel = "回复主贴"
     agreeButton.accessibilityLabel = hasAgree ? "取消点赞" : "点赞"
     agreeButton.accessibilityTraits = hasAgree ? [.button, .selected] : .button
     agreeButton.accessibilityValue = zanNum > 0 ? "\(zanNum)" : nil
@@ -507,7 +507,7 @@ final class TiebaThreadFloatingBar: UIView {
     TiebaInteractiveMotion.press(sender, pressed: false)
   }
 
-  @objc private func handleCopy() { onAction?(.copyLink) }
+  @objc private func handleReply() { onAction?(.reply) }
   @objc private func handleAgree() { onAction?(.agree) }
   @objc private func handleCollect() { onAction?(.collect) }
   @objc private func handleMore() { onAction?(.more) }

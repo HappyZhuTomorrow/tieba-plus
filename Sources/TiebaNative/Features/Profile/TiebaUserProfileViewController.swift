@@ -136,6 +136,7 @@ final class TiebaUserProfileViewController: UIViewController, TiebaNativeScreen 
         detail = result
         isFollowing = result.isConcerned
         isOwn = result.uid == TiebaBackgroundSnapshot.shared.uid
+        registerBlockedState()
         if !isOwn, activeTab == "replies" { activeTab = "threads" }
         // 行还没测量落地时不让位：列表行由 loadList 另路发布，数据到手 ≠ 行能画，
         // 这里提前让位就是页头先画出来、正文空白。
@@ -414,24 +415,55 @@ final class TiebaUserProfileViewController: UIViewController, TiebaNativeScreen 
     list.isHidden = true
   }
 
-  /// 拉黑本页用户后网络层会把作者内容过滤掉：本地屏蔽表里有它即提示（不猜服务端）。
+  /// 拉黑本页用户后网络层会把作者内容过滤掉：本地屏蔽表里有它即提示（兼容路由 uid 与资料卡 uid）。
   private func registerBlockedState() {
-    isBlocked = TiebaBlockStore.users().contains { $0.uid == uid }
+    let resolvedUid = detail?.uid.isEmpty == false ? (detail?.uid ?? uid) : uid
+    isBlocked = TiebaBlockStore.users().contains { $0.uid == uid || $0.uid == resolvedUid }
   }
 
   // MARK: - 顶栏
 
   private func shareBarItem() -> [UIBarButtonItem]? {
-    let item = UIBarButtonItem(
+    let shareItem = UIBarButtonItem(
       image: UIImage(systemName: "square.and.arrow.up"),
       style: .plain,
       target: nil,
       action: nil
     )
-    item.accessibilityLabel = "分享主页"
-    item.tintColor = TiebaChromeTheme.current.navTint
-    item.primaryAction = UIAction { [weak self] _ in self?.shareProfile() }
-    return [item]
+    shareItem.accessibilityLabel = "分享主页"
+    shareItem.tintColor = TiebaChromeTheme.current.navTint
+    shareItem.primaryAction = UIAction { [weak self] _ in self?.shareProfile() }
+
+    if TiebaUserAPI.isLoggedIn && !isOwn && !uid.isEmpty {
+      let dmItem = UIBarButtonItem(
+        image: UIImage(systemName: "bubble.left.and.bubble.right"),
+        style: .plain,
+        target: nil,
+        action: nil
+      )
+      dmItem.accessibilityLabel = "发私信"
+      dmItem.tintColor = TiebaChromeTheme.current.navTint
+      dmItem.primaryAction = UIAction { [weak self] _ in self?.openDirectMessage() }
+      return [shareItem, dmItem]
+    }
+    return [shareItem]
+  }
+
+  private func openDirectMessage() {
+    guard !TiebaBackgroundSnapshot.shared.bduss.isEmpty else {
+      TiebaNavigator.shared.navigate(.login)
+      return
+    }
+    let targetUid = detail?.uid.isEmpty == false ? (detail?.uid ?? uid) : uid
+    guard !targetUid.isEmpty else { return }
+    TiebaSceneHaptics.fire("press")
+    TiebaNavigator.shared.navigate(
+      .directMessage(
+        uid: targetUid,
+        name: detail?.displayName ?? "",
+        portrait: detail?.portrait ?? ""
+      )
+    )
   }
 
   private func shareProfile() {
@@ -470,6 +502,8 @@ final class TiebaUserProfileViewController: UIViewController, TiebaNativeScreen 
       openAvatarPreview(payload)
     case .follow:
       toggleFollow()
+    case .message:
+      openDirectMessage()
     case .block:
       toggleBlock()
     case .copyUid:
@@ -669,32 +703,43 @@ final class TiebaUserProfileViewController: UIViewController, TiebaNativeScreen 
     }
   }
 
+  private var isTogglingBlock = false
+
   private func toggleBlock() {
-    guard let detail else { return }
+    guard let detail, !isTogglingBlock else { return }
     guard !TiebaBackgroundSnapshot.shared.bduss.isEmpty else {
       showLoginPrompt()
       return
     }
+    let targetUid = detail.uid.isEmpty ? uid : detail.uid
     let next = !isBlocked
+    isTogglingBlock = true
     Task { @MainActor in
+      defer { isTogglingBlock = false }
       do {
-        try await TiebaProfileAPI.setBlack(uid: uid, black: next)
+        try await TiebaProfileAPI.setBlack(uid: targetUid, black: next)
         if next {
           try? TiebaBlockStore.add(user: TiebaBlockedUser(
             id: String(Int(Date().timeIntervalSince1970 * 1000)),
-            uid: uid,
+            uid: targetUid,
             username: detail.displayName
           ))
         } else {
-          try? TiebaBlockStore.removeUser(uid: uid)
+          try? TiebaBlockStore.removeUser(uid: targetUid)
+          if targetUid != uid {
+            try? TiebaBlockStore.removeUser(uid: uid)
+          }
         }
         isBlocked = next
         syncHeader()
         TiebaSceneHaptics.fire(next ? "action-success" : "toggle")
-        showAlert(title: next ? "已拉黑" : "已取消拉黑", message: next ? "该用户已被拉黑" : "该用户已恢复访问")
+        pill.showResult(success: true, text: next ? "已拉黑该用户" : "已取消拉黑")
       } catch {
         TiebaSceneHaptics.fire("action-fail")
-        showAlert(title: "错误", message: next ? "拉黑失败" : "取消拉黑失败")
+        showAlert(
+          title: next ? "拉黑失败" : "取消拉黑失败",
+          message: error.localizedDescription
+        )
       }
     }
   }

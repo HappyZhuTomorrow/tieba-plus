@@ -3,8 +3,9 @@
 // 变体（与旧 MessageRow 同字号/色板），列表 = TiebaKindListContentView。
 import UIKit
 
-final class TiebaMessageListViewController: UIViewController {
+final class TiebaMessageListViewController: UIViewController, TiebaNotificationsPage {
   let category: TiebaMessageTab
+  var onUnreadStateChanged: (() -> Void)?
 
   private let list = TiebaKindListContentView()
   private let stateView = TiebaStateContentView()
@@ -14,10 +15,19 @@ final class TiebaMessageListViewController: UIViewController {
   private var visibleItems: [TiebaMessageItem] = []
   private var pn = 0
   private var hasMore = true
+  private var hasLoaded = false
   private var isLoading = false
   private var isLoadingMore = false
   private var isUserRefresh = false
   private var lastLoadedAt = Date.distantPast
+  /// 服务端告知的未读条数提示（用于 agreeme 等无逐项 unread 字段的接口补齐行内红点）。
+  private var pendingUnreadHint = 0
+  /// 本次会话内已标为未读且用户尚未点开或一键已读的消息 ID，防止下拉刷新冲掉红点。
+  private var retainedUnreadIds: Set<String> = []
+  /// 服务端有新增未读时标记：下次切到前台或双击定位时先拉最新列表。
+  private var needsRefreshForNewUnread = false
+  private var lastUnreadScrollIndex = -1
+  private var pendingScrollToUnread = false
   /// 行页发布（页键守卫 + 整页后台测量都收敛在 driver）。
   private lazy var driver = TiebaRowPageDriver(list: list, keyPrefix: "msg-\(category.rawValue)")
 
@@ -103,6 +113,89 @@ final class TiebaMessageListViewController: UIViewController {
 
   // MARK: - 外部驱动
 
+  var unreadItemCount: Int {
+    visibleItems.reduce(0) { $0 + ($1.isRead ? 0 : 1) }
+  }
+
+  /// 当前分类展示给分段红点与底栏角标的有效未读数（未加载前取服务端提示，已加载后以行内未读与新增提示为准）。
+  var effectiveUnreadCount: Int {
+    hasLoaded ? max(unreadItemCount, needsRefreshForNewUnread ? pendingUnreadHint : 0) : pendingUnreadHint
+  }
+
+  var hasLoadedOnce: Bool { hasLoaded }
+
+  /// 同步服务端返回的本分类未读条数提示。
+  func applyServerUnreadHint(_ count: Int, isCurrentlyVisible: Bool) {
+    let clamped = max(count, 0)
+    if !hasLoaded {
+      pendingUnreadHint = clamped
+      return
+    }
+    guard clamped > 0 else { return }
+    let currentUnread = unreadItemCount
+    let grew = clamped > currentUnread
+    pendingUnreadHint = max(pendingUnreadHint, clamped)
+    if grew {
+      if isCurrentlyVisible {
+        needsRefreshForNewUnread = false
+        reload()
+      } else {
+        needsRefreshForNewUnread = true
+      }
+      return
+    }
+    if applyUnreadHintsToLoadedItems() {
+      applyFilter()
+      if !visibleItems.isEmpty { publish(fresh: false) }
+      onUnreadStateChanged?()
+    }
+  }
+
+  /// 一键已读：清空本页全部未读红点并原地重推列表。
+  func markAllReadLocally() {
+    pendingUnreadHint = 0
+    retainedUnreadIds.removeAll()
+    needsRefreshForNewUnread = false
+    lastUnreadScrollIndex = -1
+    pendingScrollToUnread = false
+    var changed = false
+    for idx in items.indices where !items[idx].isRead {
+      items[idx].isRead = true
+      changed = true
+    }
+    for idx in visibleItems.indices where !visibleItems[idx].isRead {
+      visibleItems[idx].isRead = true
+      changed = true
+    }
+    if changed, isViewLoaded, !visibleItems.isEmpty {
+      publish(fresh: false)
+    }
+  }
+
+  /// 双击顶部分段：定位到下一条带有红点的未读消息（循环跳转）。
+  @discardableResult
+  func scrollToNextUnread() -> Bool {
+    if !hasLoaded || isLoading || needsRefreshForNewUnread {
+      pendingScrollToUnread = true
+      if needsRefreshForNewUnread {
+        needsRefreshForNewUnread = false
+        if isViewLoaded { reload() }
+      } else if isViewLoaded, !isLoading {
+        load()
+      }
+      return true
+    }
+    let unreadIndices = visibleItems.indices.filter { !visibleItems[$0].isRead }
+    guard !unreadIndices.isEmpty else {
+      lastUnreadScrollIndex = -1
+      return false
+    }
+    let target = unreadIndices.first(where: { $0 > lastUnreadScrollIndex }) ?? unreadIndices[0]
+    lastUnreadScrollIndex = target
+    list.scrollToItem(at: target, animated: true)
+    return true
+  }
+
   /// trackedScrollView 的解析缓存：primaryScrollView 是无早退的全树 DFS，而消息
   /// 根屏每次布局趟都会来问（见 TiebaNotificationsViewController）。列表结构换人
   /// （骨架 → 列表、reload 换容器）时旧实例离开窗口即失效，其余布局趟零遍历。
@@ -116,6 +209,11 @@ final class TiebaMessageListViewController: UIViewController {
 
   /// 首次加载 / 段切回前台时补拉。
   func loadIfNeeded() {
+    if needsRefreshForNewUnread {
+      needsRefreshForNewUnread = false
+      reload()
+      return
+    }
     if items.isEmpty, !isLoading { load() }
   }
 
@@ -129,6 +227,11 @@ final class TiebaMessageListViewController: UIViewController {
   /// 段切到前台：5 分钟陈旧判断 + 页度量被整页 LRU 挤出时重推（原
   /// ensurePageAlive；挤出后不重推会整列表退回兜底行高）。
   func handleBecameVisible() {
+    if needsRefreshForNewUnread {
+      needsRefreshForNewUnread = false
+      reload()
+      return
+    }
     guard !items.isEmpty else { return }
     if Date().timeIntervalSince(lastLoadedAt) > 300 {
       reload()
@@ -159,22 +262,40 @@ final class TiebaMessageListViewController: UIViewController {
         list.endRefreshing()
       }
       do {
-        let result = try await TiebaMessageAPI.list(tab: category, pn: target)
-        items = result.items
+        let result = try await TiebaMessageAPI.list(tab: category, pn: target, lastId: "")
+        items = decorateReadStates(result.items, applyHint: true)
         hasMore = result.hasMore
+        hasLoaded = true
+        needsRefreshForNewUnread = false
         pn = target + 1
         lastLoadedAt = Date()
         isLoadingMore = false
+        lastUnreadScrollIndex = -1
         applyFilter()
+        pendingUnreadHint = unreadItemCount
         publish(fresh: true)
+        let shouldAutoScroll = pendingScrollToUnread
+        pendingScrollToUnread = false
         if visibleItems.isEmpty {
           showState(.empty)
+          if shouldAutoScroll {
+            pill.showResult(success: false, text: "当前分类无未读消息")
+          }
         } else {
           list.footerState = hasMore ? .more : .none
-          showList()
+          showList { [weak self] in
+            guard let self, shouldAutoScroll else { return }
+            if self.scrollToNextUnread() {
+              TiebaSceneHaptics.fire("toggle")
+            } else {
+              self.pill.showResult(success: false, text: "当前分类无未读消息")
+            }
+          }
         }
+        onUnreadStateChanged?()
         if isUserRefresh { TiebaSceneHaptics.fire("toggle") }
       } catch {
+        pendingScrollToUnread = false
         if items.isEmpty {
           showState(.error(error.localizedDescription))
         } else {
@@ -200,13 +321,20 @@ final class TiebaMessageListViewController: UIViewController {
         list.footerState = hasMore ? .more : .none
       }
       do {
-        let result = try await TiebaMessageAPI.list(tab: category, pn: pn)
+        let lastId = items.last?.id ?? ""
+        let result = try await TiebaMessageAPI.list(tab: category, pn: pn, lastId: lastId)
         pn += 1
-        hasMore = result.hasMore
-        items.append(contentsOf: result.items)
+        let existingIds = Set(items.map(\.id))
+        let freshItems = decorateReadStates(
+          result.items.filter { $0.id.isEmpty || !existingIds.contains($0.id) },
+          applyHint: false
+        )
+        hasMore = result.hasMore && !freshItems.isEmpty
+        items.append(contentsOf: freshItems)
         applyFilter()
         // 分页同页键重推：换页键会整页重测（旧行的度量缓存全白做）。
         publish(fresh: false)
+        onUnreadStateChanged?()
       } catch {
         pill.showResult(success: false, text: "加载失败")
       }
@@ -286,11 +414,64 @@ final class TiebaMessageListViewController: UIViewController {
     list.isHidden = true
   }
 
-  private func showList() {
+  /// 结合本地已读记录与服务端未读计数提示计算逐条已读态。
+  private func decorateReadStates(_ source: [TiebaMessageItem], applyHint: Bool) -> [TiebaMessageItem] {
+    let uid = TiebaBackgroundSnapshot.shared.uid
+    var result = source
+    for idx in result.indices {
+      let item = result[idx]
+      if TiebaMessageReadState.isLocallyRead(uid: uid, itemId: item.id, createTimeMs: item.createTime) {
+        result[idx].isRead = true
+      } else if !item.id.isEmpty, retainedUnreadIds.contains(item.id) {
+        result[idx].isRead = false
+      }
+    }
+    if applyHint, pendingUnreadHint > 0 {
+      var unreadCount = result.reduce(0) { $0 + ($1.isRead ? 0 : 1) }
+      if unreadCount < pendingUnreadHint {
+        for idx in result.indices where result[idx].isRead {
+          let item = result[idx]
+          if TiebaMessageReadState.isLocallyRead(uid: uid, itemId: item.id, createTimeMs: item.createTime) {
+            continue
+          }
+          result[idx].isRead = false
+          unreadCount += 1
+          if unreadCount >= pendingUnreadHint { break }
+        }
+      }
+    }
+    if applyHint {
+      retainedUnreadIds = Set(result.filter { !$0.isRead && !$0.id.isEmpty }.map(\.id))
+    }
+    return result
+  }
+
+  private func applyUnreadHintsToLoadedItems() -> Bool {
+    guard pendingUnreadHint > 0 else { return false }
+    let uid = TiebaBackgroundSnapshot.shared.uid
+    var unreadCount = items.reduce(0) { $0 + ($1.isRead ? 0 : 1) }
+    guard unreadCount < pendingUnreadHint else { return false }
+    var changed = false
+    for idx in items.indices where items[idx].isRead {
+      let item = items[idx]
+      if TiebaMessageReadState.isLocallyRead(uid: uid, itemId: item.id, createTimeMs: item.createTime) {
+        continue
+      }
+      items[idx].isRead = false
+      if !item.id.isEmpty { retainedUnreadIds.insert(item.id) }
+      unreadCount += 1
+      changed = true
+      if unreadCount >= pendingUnreadHint { break }
+    }
+    return changed
+  }
+
+  private func showList(onReady: (() -> Void)? = nil) {
     // 数据到手 ≠ 行能画：整页测量在后台跑，提前让位就是状态视图先消失、正文空白。
     list.revealWhenReady { [weak self] in
       self?.stateView.isHidden = true
       self?.list.isHidden = false
+      onReady?()
     }
   }
 
@@ -313,6 +494,9 @@ final class TiebaMessageListViewController: UIViewController {
   private func handleRowTap(index: Int, region: String) {
     guard visibleItems.indices.contains(index) else { return }
     let item = visibleItems[index]
+    if !item.isRead {
+      markVisibleItemRead(at: index)
+    }
     if region == "avatar" {
       guard !item.fromUserId.isEmpty else { return }
       TiebaSceneHaptics.fire("press")
@@ -325,5 +509,21 @@ final class TiebaMessageListViewController: UIViewController {
     TiebaNavigator.shared.navigate(
       .thread(id: item.threadId, postId: item.postId.isEmpty ? nil : item.postId)
     )
+  }
+
+  private func markVisibleItemRead(at index: Int) {
+    guard visibleItems.indices.contains(index), !visibleItems[index].isRead else { return }
+    let item = visibleItems[index]
+    visibleItems[index].isRead = true
+    if let rawIndex = items.firstIndex(where: { $0.id == item.id && $0.createTime == item.createTime }) {
+      items[rawIndex].isRead = true
+    }
+    if !item.id.isEmpty {
+      retainedUnreadIds.remove(item.id)
+      TiebaMessageReadState.markItemRead(uid: TiebaBackgroundSnapshot.shared.uid, itemId: item.id)
+    }
+    pendingUnreadHint = unreadItemCount
+    publish(fresh: false)
+    onUnreadStateChanged?()
   }
 }

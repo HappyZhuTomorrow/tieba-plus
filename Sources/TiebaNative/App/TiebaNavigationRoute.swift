@@ -73,6 +73,7 @@ public enum TiebaRouteTable {
     entry("thread/[id]/subposts", title: "楼中楼"),
     entry("search/index", title: "搜索"),
     entry("user/[uid]", title: ""),
+    entry("im/chat/[uid]", title: "私信"),
     entry("history", title: "浏览记录"),
     entry("threadstore", title: "我的收藏"),
     entry("webview", title: "", chrome: .hidden),
@@ -225,14 +226,21 @@ public enum TiebaRouteTable {
         fromFavorites: params["fromFavorites"] == "1"
       )
     case "thread/[id]/subposts":
+      let threadId = params["threadId"] ?? params["id"] ?? ""
+      let postId = params["postId"] ?? ""
+      let forumId = params["forumId"] ?? ""
+      let floor = params["floor"].flatMap(Int.init)
+      let threadAuthorId = params["threadAuthorId"] ?? ""
+      let forumName = params["forumName"] ?? ""
+      let threadTitle = params["threadTitle"] ?? ""
       return .subposts(
-        threadId: params["threadId"] ?? params["id"] ?? "",
-        postId: params["postId"] ?? "",
-        forumId: params["forumId"] ?? "",
-        floor: Int(params["floor"] ?? ""),
-        threadAuthorId: params["threadAuthorId"] ?? "",
-        forumName: params["forumName"] ?? "",
-        threadTitle: params["threadTitle"] ?? ""
+        threadId: threadId,
+        postId: postId,
+        forumId: forumId,
+        floor: floor,
+        threadAuthorId: threadAuthorId,
+        forumName: forumName,
+        threadTitle: threadTitle
       )
     case "thread/[id]/more":
       return .threadMore(
@@ -243,6 +251,12 @@ public enum TiebaRouteTable {
       )
     case "search/index": return .search(keyword: params["q"] ?? "")
     case "user/[uid]": return .user(uid: params["uid"] ?? "", tab: optionalTab(params["tab"]))
+    case "im/chat/[uid]":
+      return .directMessage(
+        uid: params["uid"] ?? "",
+        name: params["name"] ?? "",
+        portrait: params["portrait"] ?? ""
+      )
     case "history": return .history(tab: optionalTab(params["tab"]))
     case "threadstore": return .threadstore
     case "webview": return .webview(url: params["url"] ?? "", title: params["title"] ?? "")

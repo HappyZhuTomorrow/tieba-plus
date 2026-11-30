@@ -13,10 +13,12 @@ extension TiebaBackgroundSync {
       requestId: "background-msg-\(UUID().uuidString)",
       timeout: 15
     )
-    let data = response["data"] as? [String: Any] ?? response
-    let reply = int(data["reply"])
-    let at = int(data["at"])
-    let agree = int(data["agree"])
+    let data = (response["message"] as? [String: Any])
+      ?? (response["data"] as? [String: Any])
+      ?? response
+    let reply = max(int(data["replyme"] ?? data["reply"]), 0)
+    let at = max(int(data["atme"] ?? data["at"]), 0)
+    let agree = max(int(data["agreeme"] ?? data["agree"]), 0)
     let total = reply + at + agree
 
     let previous = loadLastCounts(uid: snapshot.uid)

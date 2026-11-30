@@ -107,6 +107,32 @@ struct TiebaThreadPost: Sendable {
   }
 }
 
+struct TiebaThreadPollOption: Sendable, Equatable {
+  var id: Int32 = 0
+  var text = ""
+  var num: Int64 = 0
+  var image = ""
+}
+
+struct TiebaThreadPoll: Sendable, Equatable {
+  var title = ""
+  var isMulti = false
+  var isPolled = false
+  var polledIds: Set<Int32> = []
+  var totalNum: Int64 = 0
+  var totalPoll: Int64 = 0
+  var status: Int32 = 0
+  var endTime: Int32 = 0
+  var tips = ""
+  var options: [TiebaThreadPollOption] = []
+
+  var isClosed: Bool {
+    if status != 0 { return true }
+    if endTime > 0 && Int32(Date().timeIntervalSince1970) >= endTime { return true }
+    return false
+  }
+}
+
 struct TiebaThreadInfo: Sendable {
   var id = ""
   var title = ""
@@ -125,6 +151,7 @@ struct TiebaThreadInfo: Sendable {
   var hasAgree = false
   var createTimeMs = 0.0
   var firstPostId = ""
+  var poll: TiebaThreadPoll?
 
   var displayName: String {
     authorNameShow.isEmpty ? authorName : authorNameShow
@@ -164,7 +191,8 @@ enum TiebaThreadAPI {
     postId: String?,
     seeLz: Bool,
     sort: TiebaThreadSort,
-    preferCache: Bool = true
+    preferCache: Bool = true,
+    onRevalidated: (@MainActor @Sendable (TiebaThreadPage) -> Void)? = nil
   ) async throws -> TiebaThreadPage {
     guard threadId.isEmpty == false else { throw TiebaForumAPIError.invalidURL }
     let scope = cacheScope(
@@ -181,36 +209,38 @@ enum TiebaThreadAPI {
        ),
        TiebaPageCache.isScopeCurrent(scope),
        let cached = try? await decodePageData(entry.payload, threadId: threadId, page: page) {
-      if entry.isFresh() == false {
+      let missingReplies = hasMissingReplies(cached, page: page, seeLz: seeLz)
+      if entry.isFresh() == false || missingReplies {
         scheduleRevalidate(
           scope: scope,
           threadId: threadId,
           page: page,
           postId: postId,
           seeLz: seeLz,
-          sort: sort
+          sort: sort,
+          onRevalidated: onRevalidated
         )
       }
       return cached
     }
 
     do {
-      let data = try await fetchRawPageData(
+      let fetched = try await fetchValidatedPage(
         threadId: threadId,
         page: page,
         postId: postId,
         seeLz: seeLz,
         sort: sort
       )
-      let result = try await decodePageData(data, threadId: threadId, page: page)
-      if TiebaPageCache.isScopeCurrent(scope) {
+      if TiebaPageCache.isScopeCurrent(scope),
+         !hasMissingReplies(fetched.page, page: page, seeLz: seeLz) {
         TiebaPageCache.shared.storeInBackground(
           scope: scope,
-          payload: data,
+          payload: fetched.data,
           ttl: TiebaPageCacheKind.thread.freshTTL
         )
       }
-      return result
+      return fetched.page
     } catch {
       if TiebaPageCache.isScopeCurrent(scope),
          TiebaPageCache.shouldFallbackToCache(error),
@@ -223,6 +253,68 @@ enum TiebaThreadAPI {
       }
       throw error
     }
+  }
+
+  /// 判定服务端是否返回了「异常空评论」：主贴显示有回复（replyNum > 0），非只看楼主第 1 页却只回吐了楼主楼。
+  private static func hasMissingReplies(_ result: TiebaThreadPage, page: Int, seeLz: Bool) -> Bool {
+    guard page == 1, !seeLz, (result.thread?.replyNum ?? 0) > 0 else { return false }
+    let opId = result.posts.first(where: { $0.floor == 1 })?.id ?? result.posts.first?.id
+    let replyCount = result.posts.filter { $0.id != opId }.count
+    return replyCount == 0
+  }
+
+  /// 拉取并校验帖子页：若首屏非只看楼主出现「replyNum > 0 但回复列表为空」，依次自动回退
+  /// `postId = nil`（消除失效/楼中楼 pid 定位截断）与 `sort = .asc`（消除热门排序索引延迟导致空评）。
+  private static func fetchValidatedPage(
+    threadId: String,
+    page: Int,
+    postId: String?,
+    seeLz: Bool,
+    sort: TiebaThreadSort
+  ) async throws -> (data: Data, page: TiebaThreadPage) {
+    let primaryData = try await fetchRawPageData(
+      threadId: threadId,
+      page: page,
+      postId: postId,
+      seeLz: seeLz,
+      sort: sort
+    )
+    var bestData = primaryData
+    var bestPage = try await decodePageData(primaryData, threadId: threadId, page: page)
+
+    guard hasMissingReplies(bestPage, page: page, seeLz: seeLz) else {
+      return (bestData, bestPage)
+    }
+
+    if postId != nil,
+       let noPidData = try? await fetchRawPageData(
+         threadId: threadId,
+         page: page,
+         postId: nil,
+         seeLz: seeLz,
+         sort: sort
+       ),
+       let noPidPage = try? await decodePageData(noPidData, threadId: threadId, page: page),
+       noPidPage.posts.count > bestPage.posts.count {
+      bestData = noPidData
+      bestPage = noPidPage
+    }
+
+    if hasMissingReplies(bestPage, page: page, seeLz: seeLz), sort == .hot,
+       let ascData = try? await fetchRawPageData(
+         threadId: threadId,
+         page: page,
+         postId: nil,
+         seeLz: seeLz,
+         sort: .asc
+       ),
+       let ascPage = try? await decodePageData(ascData, threadId: threadId, page: page),
+       ascPage.posts.count > bestPage.posts.count {
+      bestData = ascData
+      bestPage = ascPage
+    }
+
+    return (bestData, bestPage)
   }
 
   private static func cacheScope(
@@ -248,26 +340,34 @@ enum TiebaThreadAPI {
     page: Int,
     postId: String?,
     seeLz: Bool,
-    sort: TiebaThreadSort
+    sort: TiebaThreadSort,
+    onRevalidated: (@MainActor @Sendable (TiebaThreadPage) -> Void)?
   ) {
-    guard TiebaPageCache.shared.beginRevalidation(scope: scope) else { return }
-    Task.detached(priority: .utility) {
-      defer { TiebaPageCache.shared.endRevalidation(scope: scope) }
+    let ownsGate = TiebaPageCache.shared.beginRevalidation(scope: scope)
+    guard ownsGate || onRevalidated != nil else { return }
+    Task.detached(priority: .userInitiated) {
+      defer {
+        if ownsGate { TiebaPageCache.shared.endRevalidation(scope: scope) }
+      }
       guard TiebaPageCache.isScopeCurrent(scope),
-            let data = try? await fetchRawPageData(
-        threadId: threadId,
-        page: page,
-        postId: postId,
-        seeLz: seeLz,
-        sort: sort
-      ) else { return }
-      guard TiebaPageCache.isScopeCurrent(scope),
-            (try? await decodePageData(data, threadId: threadId, page: page)) != nil else { return }
-      TiebaPageCache.shared.store(
-        scope: scope,
-        payload: data,
-        ttl: TiebaPageCacheKind.thread.freshTTL
-      )
+            let fetched = try? await fetchValidatedPage(
+              threadId: threadId,
+              page: page,
+              postId: postId,
+              seeLz: seeLz,
+              sort: sort
+            ) else { return }
+      guard TiebaPageCache.isScopeCurrent(scope) else { return }
+      if !hasMissingReplies(fetched.page, page: page, seeLz: seeLz) {
+        TiebaPageCache.shared.store(
+          scope: scope,
+          payload: fetched.data,
+          ttl: TiebaPageCacheKind.thread.freshTTL
+        )
+      }
+      if let onRevalidated {
+        await onRevalidated(fetched.page)
+      }
     }
   }
 
@@ -528,7 +628,37 @@ enum TiebaThreadAPI {
     // 不存在"回错（"点收藏永远失败"）。消费方必须先认这个兜底值：
     // 见 TiebaThreadViewController.firstFloorPostId。
     info.firstPostId = String(raw.firstPostID != 0 ? raw.firstPostID : raw.id)
+    if raw.hasPollInfo, !raw.pollInfo.options.isEmpty {
+      info.poll = poll(raw.pollInfo)
+    }
     return info
+  }
+
+  private static func poll(_ raw: Tieba_PollInfo) -> TiebaThreadPoll {
+    let polledIds = Set(
+      raw.polledValue
+        .split(separator: ",")
+        .compactMap { Int32($0.trimmingCharacters(in: .whitespaces)) }
+    )
+    return TiebaThreadPoll(
+      title: raw.title,
+      isMulti: raw.isMulti != 0,
+      isPolled: raw.isPolled != 0 || !polledIds.isEmpty,
+      polledIds: polledIds,
+      totalNum: raw.totalNum,
+      totalPoll: raw.totalPoll,
+      status: raw.status,
+      endTime: raw.endTime,
+      tips: raw.tips,
+      options: raw.options.map { option in
+        TiebaThreadPollOption(
+          id: option.id,
+          text: option.text,
+          num: option.num,
+          image: option.image
+        )
+      }
+    )
   }
 
   private static func post(

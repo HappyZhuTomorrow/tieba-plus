@@ -150,12 +150,26 @@ public enum TiebaViewModelMapper {
     return nil
   }
 
-  // MARK: - 广告判定（helpers.ts:220 / 232）
+  // MARK: - 广告 / 直播判定（helpers.ts:220 / 232）
 
   /// `ala_info`（ThreadInfo 字段 113）在 wire 上存在（非 null）即广告/直播卡。
   public static func isAdThread(_ raw: Any?) -> Bool {
     guard truthy(raw), let rd = dict(raw) else { return false }
     return !isNullish(coalesce(rd["alaInfo"], rd["ala_info"]))
+  }
+
+  /// 直播贴/直播卡判定（视频直播 `ala_info`、图文直播 `twzhibo_info`、语音房 `voice_room` 及各类 live 标记）：
+  /// 全端永久剔除，不受广告开关影响。
+  public static func isLiveThread(_ raw: Any?) -> Bool {
+    guard truthy(raw), let rd = dict(raw) else { return false }
+    if !isNullish(coalesce(rd["alaInfo"], rd["ala_info"])) { return true }
+    if !isNullish(coalesce(rd["twzhiboInfo"], rd["twzhibo_info"])) { return true }
+    if !isNullish(coalesce(rd["voiceRoom"], rd["voice_room"])) { return true }
+    if !isNullish(coalesce(rd["liveInfo"], rd["live_info"])) { return true }
+    if truthy(coalesce(rd["isLive"], rd["is_live"], rd["isLivepost"], rd["is_livepost"])) {
+      return true
+    }
+    return false
   }
 
   /// 已映射 ThreadInfo 的广告判定：带 isAd 标记直接命中，否则按原始键回退。
@@ -166,6 +180,15 @@ public enum TiebaViewModelMapper {
       return true
     }
     return isAdThread(t)
+  }
+
+  /// 已映射 ThreadInfo 的直播判定：带 isLive 标记直接命中，否则按原始键回退。
+  public static func isLiveThreadInfo(_ t: Any?) -> Bool {
+    guard truthy(t), let td = dict(t) else { return false }
+    if let n = td["isLive"] as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID(), n.boolValue {
+      return true
+    }
+    return isLiveThread(t)
   }
 
   // MARK: - 媒体列表（helpers.ts:129 mapMediaList）
@@ -300,6 +323,7 @@ public enum TiebaViewModelMapper {
     out["id"] = str(coalesce(rd["id"], rd["threadId"], rd["thread_id"], ""))
     // rd 已是 [String: Any]，不再走 isAdThread(raw) 的二次 bridge。
     out["isAd"] = isNullish(coalesce(rd["alaInfo"], rd["ala_info"])) == false
+    out["isLive"] = isLiveThread(rd)
     // ⚠️ **不能拿 id 兜 threadId**：回复类推荐卡的 id(1) 是**回复 pid**、threadId(2) 才是帖子本体
     //（见下面 postId 的注释）。原来的 coalesce 里带了 rd["id"]，于是"回复卡没有 threadId 字段"时
     // threadId 被填成 pid → 点卡导航按 pid 请求帖子 → 服务端回"帖子不存在"→ 前端显示
@@ -372,14 +396,17 @@ public enum TiebaViewModelMapper {
 
   // MARK: - feed.ts 纯投影（分页/吧头像回填/增量 Unix 状态留在 JS）
 
-  /// `mapThreadItems`（feed.ts:82）：threadList × userList → FeedItem[]。
+  /// `mapThreadItems`（feed.ts:82）：threadList × userList → FeedItem[]（永久剔除直播卡）。
   public static func mapFeedThreadItems(threadList: Any?, userList: Any?) -> [[String: Any]] {
     let list = (threadList as? [Any]) ?? []
     let users = (userList as? [Any]) ?? []
     // 同一份 userList 建一次表，N 条线程共用（见 mapProtoThread 的 prebuiltUserMap）。
     let userMap = buildUserMap(users, keyOf: { u in coalesce(u["id"], u["uid"], u["user_id"]) })
-    return list.map { t in
-      ["type": "thread", "threadInfo": mapProtoThread(t, userList: users, prebuiltUserMap: userMap)] as [String: Any]
+    return list.compactMap { t in
+      guard !isLiveThread(t) else { return nil }
+      let mapped = mapProtoThread(t, userList: users, prebuiltUserMap: userMap)
+      guard !mapped.isEmpty, !isLiveThreadInfo(mapped) else { return nil }
+      return ["type": "thread", "threadInfo": mapped] as [String: Any]
     }
   }
 
@@ -394,6 +421,7 @@ public enum TiebaViewModelMapper {
       let cd = dict(container)
       let threadRaw = coalesce(cd?["threadList"], cd?["thread_list"], container)
       guard truthy(threadRaw), let tr = dict(threadRaw) else { continue }
+      if isLiveThread(tr) { continue }
       let tid = coalesce(tr["id"], tr["tid"], tr["thread_id"], tr["threadId"])
       if isNullish(tid) && isNullish(tr["title"]) { continue }
       let forum = coalesce(tr["forum"], cd?["forum"]) ?? [:]
@@ -402,6 +430,7 @@ public enum TiebaViewModelMapper {
         merged["author"] = author
       }
       let thread = mapProtoThread(merged, forum: forum)
+      if isLiveThreadInfo(thread) { continue }
       let type = truthy(thread["isVideo"]) ? "video_thread" : "thread"
       items.append(["type": type, "threadInfo": thread])
     }
@@ -481,14 +510,15 @@ public enum TiebaViewModelMapper {
       navTabInfoOut = coalesce(dd["navTabInfo"]) ?? NSNull()
     }
 
-    // threads: mapProtoThread ×N + `!t.isAd` 过滤（ala_info 广告/直播剔除）。
+    // threads: mapProtoThread ×N + 永久剔除直播与广告卡。
     // 同一份 userList 建一次表，N 条线程共用（见 mapProtoThread 的 prebuiltUserMap）。
     var threads: [[String: Any]] = []
     if let rawThreadList = dd["threadList"] as? [Any] {
       let userMap = buildUserMap(userList, keyOf: { u in coalesce(u["id"], u["uid"], u["user_id"]) })
       for item in rawThreadList {
+        if isLiveThread(item) { continue }
         let t = mapProtoThread(item, forum: forumRaw, userList: userList, forumName: forumName, prebuiltUserMap: userMap)
-        if !truthy(t["isAd"]) { threads.append(t) }
+        if !truthy(t["isAd"]), !truthy(t["isLive"]) { threads.append(t) }
       }
     }
 

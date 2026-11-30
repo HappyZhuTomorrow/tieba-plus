@@ -485,14 +485,55 @@ enum TiebaProfileAPI {
     )
   }
 
+  /// 拉黑 / 解除拉黑用户：
+  /// 主通道走官方 Protobuf `/c/c/user/setUserBlack?cmd=309697&format=protobuf`
+  ///（SetUserBlackReqIdl：black_uid + perm_list{follow/interact/chat: 1=拉黑, 2=解除}）；
+  /// 协议或网关异常时兜底旧版签名表单 `/c/c/user/userMuteAdd` / `/c/c/user/userMuteDel`。
   static func setBlack(uid: String, black: Bool) async throws {
-    guard !uid.isEmpty else { throw TiebaForumAPIError.invalidURL }
+    let trimmed = uid.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, let numericUid = Int64(trimmed), numericUid > 0 else {
+      throw TiebaProfileError.message("无效的用户 ID，无法操作黑名单")
+    }
     let tbs = TiebaBackgroundSnapshot.shared.tbs
-    guard !tbs.isEmpty else { throw TiebaProfileError.missingTbs }
-    _ = try await TiebaSocialAPI.signedPost(
-      path: "/c/c/user/setUserBlack",
-      fields: ["black_uid": uid, "tbs": tbs, "perm_list": black ? "1,2,3" : ""]
-    )
+    do {
+      let data = try await TiebaForumAPI.protoPost(
+        path: "/c/c/user/setUserBlack",
+        cmd: "309697&format=protobuf",
+        clientVersion: "22.15.1.0"
+      ) { common in
+        var commonWithTbs = common
+        if !tbs.isEmpty { commonWithTbs.tbs = tbs }
+        let flag: Int32 = black ? 1 : 2
+        var perm = Tieba_Write_PermissionList()
+        perm.follow = flag
+        perm.interact = flag
+        perm.chat = flag
+        var body = Tieba_Write_SetUserBlackRequestData()
+        body.common = commonWithTbs
+        body.blackUID = numericUid
+        body.permList = perm
+        var req = Tieba_Write_SetUserBlackRequest()
+        req.data = body
+        return req
+      }
+      let response = try Tieba_Write_SetUserBlackResponse(serializedBytes: data)
+      if let error = response.error, error.errorCode != 0 {
+        let message = !error.userMsg.isEmpty ? error.userMsg : error.errorMsg
+        throw TiebaForumAPIError.api(code: error.errorCode, message: message)
+      }
+    } catch let protoError {
+      do {
+        _ = try await TiebaSocialAPI.signedPost(
+          path: black ? "/c/c/user/userMuteAdd" : "/c/c/user/userMuteDel",
+          fields: ["mute_user": trimmed]
+        )
+      } catch {
+        if case TiebaForumAPIError.api = protoError {
+          throw protoError
+        }
+        throw error
+      }
+    }
   }
 
   // MARK: 辅助

@@ -635,6 +635,14 @@ public final class TiebaSimpleRowView: UIView {
       }
       titleLabel.frame = CGRect(x: bodyX, y: y, width: nameWidth, height: title.height)
       y = titleLabel.frame.maxY
+    } else if model.typeIconName != nil {
+      let iconSize = model.typeIconSize
+      typeIconView.frame = CGRect(
+        x: content.maxX - iconSize,
+        y: y + 2,
+        width: iconSize,
+        height: iconSize
+      )
     }
     if let contentBlock = model.contentBlock {
       y += model.bodyGap

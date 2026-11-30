@@ -8,13 +8,78 @@ import os
 
 private let messageLog = Logger(subsystem: "com.tiebalite.app", category: "message")
 
-struct TiebaNotificationCounts {
+struct TiebaNotificationCounts: Equatable, Sendable {
   var reply = 0
   var at = 0
   var agree = 0
   var total: Int { reply + at + agree }
 
   static let zero = TiebaNotificationCounts()
+
+  func count(for tab: TiebaMessageTab) -> Int {
+    switch tab {
+    case .reply: return reply
+    case .at: return at
+    case .agree: return agree
+    }
+  }
+
+  mutating func setCount(_ value: Int, for tab: TiebaMessageTab) {
+    let clamped = max(value, 0)
+    switch tab {
+    case .reply: reply = clamped
+    case .at: at = clamped
+    case .agree: agree = clamped
+    }
+  }
+}
+
+/// 消息列表本地已读记录（按 uid 隔离持久化）：
+/// 避免点开消息或「双击底栏消息一键已读」后，刷新列表时旧红点重新冒出来。
+enum TiebaMessageReadState {
+  private static let lock = NSLock()
+  private static let maxStoredIds = 200
+
+  private static func watermarkKey(_ uid: String) -> String { "tiebalite_msg_read_all_ms_\(uid)" }
+  private static func itemIdsKey(_ uid: String) -> String { "tiebalite_msg_read_ids_\(uid)" }
+
+  static func markAllReadNow(uid: String) {
+    guard !uid.isEmpty else { return }
+    let nowMs = Date().timeIntervalSince1970 * 1000
+    lock.withLock {
+      UserDefaults.standard.set(nowMs, forKey: watermarkKey(uid))
+    }
+  }
+
+  static func markItemRead(uid: String, itemId: String) {
+    guard !uid.isEmpty, !itemId.isEmpty else { return }
+    lock.withLock {
+      var list = UserDefaults.standard.stringArray(forKey: itemIdsKey(uid)) ?? []
+      if let existing = list.firstIndex(of: itemId) {
+        list.remove(at: existing)
+      }
+      list.append(itemId)
+      if list.count > maxStoredIds {
+        list.removeFirst(list.count - maxStoredIds)
+      }
+      UserDefaults.standard.set(list, forKey: itemIdsKey(uid))
+    }
+  }
+
+  static func isLocallyRead(uid: String, itemId: String, createTimeMs: Double) -> Bool {
+    guard !uid.isEmpty else { return false }
+    return lock.withLock {
+      let watermark = UserDefaults.standard.double(forKey: watermarkKey(uid))
+      if watermark > 0, createTimeMs > 0, createTimeMs <= watermark {
+        return true
+      }
+      if !itemId.isEmpty {
+        let list = UserDefaults.standard.stringArray(forKey: itemIdsKey(uid)) ?? []
+        if list.contains(itemId) { return true }
+      }
+      return false
+    }
+  }
 }
 
 enum TiebaMessageTab: String, CaseIterable {
@@ -71,6 +136,22 @@ struct TiebaMessageItem {
 }
 
 enum TiebaMessageAPI {
+  /// 前台/后台轮询刷新消息计数后广播，消息页据此实时更新顶部各分段小红点。
+  static let countsDidUpdateNotification = Notification.Name("TiebaMessageCountsDidUpdate")
+
+  /// 读取本地缓存的最近一次未读分类计数（用于消息页首帧立即点亮各分段小红点）。
+  static func cachedCounts() -> TiebaNotificationCounts {
+    let uid = TiebaBackgroundSnapshot.shared.uid
+    guard !uid.isEmpty, let raw = TiebaBackgroundSync.shared.getNotificationCounts(uid: uid) else {
+      return .zero
+    }
+    var counts = TiebaNotificationCounts()
+    counts.reply = max(TiebaJSON.intValue(raw["reply"]) ?? 0, 0)
+    counts.at = max(TiebaJSON.intValue(raw["at"]) ?? 0, 0)
+    counts.agree = max(TiebaJSON.intValue(raw["agree"]) ?? 0, 0)
+    return counts
+  }
+
   /// 未读计数：POST /c/s/msg（bookmark=1）。计数在顶层 message 对象
   /// （replyme/atme/agreeme），兼容 data 包装与平铺三种形状。
   static func counts() async throws -> TiebaNotificationCounts {
@@ -95,11 +176,24 @@ enum TiebaMessageAPI {
     return counts
   }
 
-  /// 分类列表：pn 从 0 起（hasMore 只反映当前分类）。
-  static func list(tab: TiebaMessageTab, pn: Int) async throws -> (items: [TiebaMessageItem], hasMore: Bool) {
+  /// 分类列表：reply/at 用 pn（从 0 起）；agree 用 id 游标（首页 "0"）+ rn=20。
+  static func list(
+    tab: TiebaMessageTab,
+    pn: Int,
+    lastId: String = ""
+  ) async throws -> (items: [TiebaMessageItem], hasMore: Bool) {
+    let fields: [String: String]
+    if tab == .agree {
+      fields = [
+        "id": lastId.isEmpty ? "0" : lastId,
+        "rn": "20",
+      ]
+    } else {
+      fields = ["pn": String(max(pn, 0))]
+    }
     let response = try await TiebaNativeClient.shared.postForm(
       urlString: "https://c.tieba.baidu.com\(tab.path)",
-      fields: ["pn": String(max(pn, 0))],
+      fields: fields,
       includeCommon: true,
       includeSign: true,
       requestId: "native-msg-\(tab.rawValue)-\(UUID().uuidString)",
@@ -144,20 +238,51 @@ enum TiebaMessageAPI {
       agree: counts.agree,
       total: counts.total
     )
-    TiebaAppHooks.setTabBadge(index: TiebaTabIndex.notifications, text: counts.total > 99 ? "99+" : (counts.total > 0 ? String(counts.total) : ""))
-    Task { try? await UNUserNotificationCenter.current().setBadgeCount(counts.total) }
+    let combinedTotal = counts.total + TiebaIMStore.shared.totalUnreadCount(ownerUid: uid)
+    TiebaAppHooks.setTabBadge(
+      index: TiebaTabIndex.notifications,
+      text: combinedTotal > 99 ? "99+" : (combinedTotal > 0 ? String(combinedTotal) : "")
+    )
+    Task { try? await UNUserNotificationCenter.current().setBadgeCount(combinedTotal) }
+  }
+
+  /// 通知贴吧服务端清零回复/提到/赞三类未读计数（拉取各分类首页即会触发服务端已读）。
+  static func clearServerUnread() async {
+    guard !TiebaBackgroundSnapshot.shared.bduss.isEmpty else { return }
+    await withTaskGroup(of: Void.self) { group in
+      for tab in TiebaMessageTab.allCases {
+        group.addTask {
+          _ = try? await list(tab: tab, pn: 0, lastId: "")
+        }
+      }
+    }
+  }
+
+  /// 消息根屏尚未挂载时（例如从其他 tab 快速双击底栏「消息」）的兜底一键已读。
+  @MainActor
+  static func markAllReadInBackground() {
+    guard TiebaUserAPI.isLoggedIn else { return }
+    let uid = TiebaBackgroundSnapshot.shared.uid
+    if !uid.isEmpty {
+      TiebaMessageReadState.markAllReadNow(uid: uid)
+    }
+    markSeen(counts: .zero)
+    TiebaIMClient.shared.markAllConversationsRead()
+    TiebaSceneHaptics.fire("action-success")
+    Task { await clearServerUnread() }
   }
 
   /// 行字典（TiebaSimpleRows 的 message 变体；字号/色板键与旧 MessageRow 一致）。
   static func row(for item: TiebaMessageItem, palette: TiebaSimpleRowPalette) -> [String: Any] {
     let icon = typeIcon(item.tab, palette: palette)
+    let displayName = item.fromUserName.isEmpty ? "贴吧用户" : item.fromUserName
     return [
       "variant": "message",
-      "a11y": "\(item.fromUserName) \(item.content)",
+      "a11y": "\(displayName) \(item.content)",
       "avatar": TiebaSimpleRowParser.avatarURL(item.fromUserPortrait)?.absoluteString ?? "",
-      "avatarInitial": item.fromUserName.isEmpty ? "吧" : String(item.fromUserName.prefix(1)),
+      "avatarInitial": String(displayName.prefix(1)),
       "unread": !item.isRead,
-      "name": item.fromUserName,
+      "name": displayName,
       "nameSize": 15,
       "nameWeight": 600,
       "nameLineHeight": 20,
@@ -178,7 +303,7 @@ enum TiebaMessageAPI {
       "timeLineHeight": 13,
       "colors": [
         "bg": hex(palette.base.card),
-        "unreadDotColor": hex(palette.base.primary),
+        "unreadDotColor": hex(.systemRed),
         "iconColor": hex(icon.color),
       ],
     ]
@@ -192,36 +317,133 @@ enum TiebaMessageAPI {
     }
   }
 
-  /// mapMessageItem（messages.ts）：replyer 子对象优先，unread 是未读权威。
+  /// mapMessageItem：
+  /// - replyme / atme：用户信息在 `replyer` / `replyer_info`，标题与正文为顶层平铺字段；
+  /// - agreeme：点赞人在 `agreeer`，主题信息在 `thread_info`，被赞回复在 `post_info`（`content` 为富文本段数组），
+  ///   `type` 区分 1=回复 / 2=楼中楼 / 3=主题帖。
   private static func mapItem(_ raw: [String: Any], tab: TiebaMessageTab) -> TiebaMessageItem {
     var item = TiebaMessageItem()
     item.tab = tab
-    let replyer = (raw["replyer"] as? [String: Any]) ?? (raw["replyer_info"] as? [String: Any]) ?? [:]
-    let threadId = text(raw["thread_id"] ?? raw["threadId"] ?? raw["tid"])
-    let postId = text(raw["post_id"] ?? raw["postId"] ?? raw["pid"])
+    let actor = (raw["agreeer"] as? [String: Any])
+      ?? (raw["replyer"] as? [String: Any])
+      ?? (raw["replyer_info"] as? [String: Any])
+      ?? (raw["user_info"] as? [String: Any])
+      ?? (raw["user"] as? [String: Any])
+      ?? [:]
+    let threadInfo = (raw["thread_info"] as? [String: Any]) ?? [:]
+    let postInfo = (raw["post_info"] as? [String: Any]) ?? [:]
+
+    let threadId = firstNonEmpty(
+      text(threadInfo["id"] ?? threadInfo["tid"] ?? threadInfo["thread_id"]),
+      text(raw["thread_id"] ?? raw["threadId"] ?? raw["tid"])
+    )
+    let postId = firstNonEmpty(
+      text(postInfo["id"] ?? postInfo["pid"] ?? postInfo["post_id"]),
+      text(raw["post_id"] ?? raw["postId"] ?? raw["pid"])
+    )
     item.threadId = threadId
     item.postId = postId
-    item.id = text(raw["id"] ?? raw["reply_id"] ?? raw["msg_id"])
+    item.id = text(raw["id"] ?? raw["agree_id"] ?? raw["reply_id"] ?? raw["msg_id"])
     if item.id.isEmpty {
       item.id = postId.isEmpty ? threadId : "\(threadId)_\(postId)"
     }
-    item.fromUserId = text(
-      replyer["id"] ?? raw["user_id"] ?? raw["userId"] ?? raw["from_user_id"] ?? raw["fromUserId"] ?? raw["uid"]
+    item.fromUserId = firstNonEmpty(
+      text(actor["id"] ?? actor["uid"] ?? actor["user_id"]),
+      text(raw["user_id"] ?? raw["userId"] ?? raw["from_user_id"] ?? raw["fromUserId"] ?? raw["uid"])
     )
-    item.fromUserName = text(
-      replyer["name_show"] ?? replyer["name"] ?? raw["user_name"] ?? raw["userName"] ?? raw["name"]
+    item.fromUserName = firstNonEmpty(
+      text(actor["name_show"] ?? actor["nick_name_new"] ?? actor["nick_name"] ?? actor["name"]),
+      text(raw["name_show"] ?? raw["user_name"] ?? raw["userName"] ?? raw["name"])
     )
-    item.fromUserPortrait = text(
-      replyer["portrait"] ?? raw["user_portrait"] ?? raw["userPortrait"] ?? raw["portrait"]
+    item.fromUserPortrait = TiebaSimpleRowParser.cleanPortrait(
+      firstNonEmpty(
+        text(actor["portrait"]),
+        text(raw["user_portrait"] ?? raw["userPortrait"] ?? raw["portrait"])
+      )
     )
-    item.threadTitle = text(raw["thread_title"] ?? raw["threadTitle"] ?? raw["title"])
-    item.content = text(raw["content"] ?? raw["reply_content"] ?? raw["replyContent"] ?? raw["summary"])
+    item.threadTitle = firstNonEmpty(
+      text(threadInfo["title"]),
+      text(raw["thread_title"] ?? raw["threadTitle"] ?? raw["title"])
+    )
+
+    let rawPostText = firstNonEmpty(
+      extractRichText(postInfo["content"]),
+      extractRichText(raw["content"]),
+      text(raw["reply_content"] ?? raw["replyContent"] ?? raw["summary"])
+    )
+
+    if tab == .agree {
+      let agreeType = TiebaJSON.int(raw, "type") ?? 0
+      let actionLabel: String
+      switch agreeType {
+      case 1: actionLabel = "赞了你的回复"
+      case 2: actionLabel = "赞了你的评论"
+      case 3: actionLabel = "赞了你的帖子"
+      default: actionLabel = postId.isEmpty ? "赞了你的帖子" : "赞了你的回复"
+      }
+      if !rawPostText.isEmpty {
+        item.content = "\(actionLabel)：\(rawPostText)"
+      } else {
+        let threadSnippet = extractRichText(threadInfo["content"])
+        item.content = threadSnippet.isEmpty ? actionLabel : "\(actionLabel)：\(threadSnippet)"
+      }
+    } else {
+      item.content = rawPostText
+    }
+
     let time = TiebaJSON.doubleValue(
       raw["time"] ?? raw["create_time"] ?? raw["createTime"] ?? raw["reply_time"] ?? raw["agree_time"]
     ) ?? 0
     item.createTime = time >= 100_000_000_000 ? time : time * 1000
-    item.isRead = !(TiebaJSON.boolValue(raw["unread"] ?? raw["is_read"] ?? raw["isRead"]) ?? false)
+    // agreeme 无 unread 字段，默认已读；replyme / atme 的 unread=1 表示未读。
+    if let unread = TiebaJSON.boolValue(raw["unread"]) {
+      item.isRead = !unread
+    } else if let isRead = TiebaJSON.boolValue(raw["is_read"] ?? raw["isRead"]) {
+      item.isRead = isRead
+    } else {
+      item.isRead = true
+    }
     return item
+  }
+
+  /// 解析字符串或贴吧 PbContent 富文本段数组（`post_info.content` / `thread_info.content`）。
+  private static func extractRichText(_ value: Any?) -> String {
+    if let s = value as? String {
+      return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    guard let array = value as? [[String: Any]] else { return "" }
+    var parts: [String] = []
+    for seg in array {
+      let segType = TiebaJSON.int(seg, "type") ?? 0
+      switch segType {
+      case 2:
+        let emo = firstNonEmpty(text(seg["c"]), text(seg["text"]))
+        if !emo.isEmpty {
+          parts.append(emo.hasPrefix("#(") ? emo : "#(\(emo))")
+        }
+      case 3, 20:
+        parts.append("[图片]")
+      case 5:
+        parts.append("[视频]")
+      case 9:
+        parts.append("[语音]")
+      case 1:
+        let linkText = firstNonEmpty(text(seg["text"]), text(seg["link"]))
+        if !linkText.isEmpty { parts.append(linkText) }
+      default:
+        let fragment = firstNonEmpty(text(seg["text"]), text(seg["c"]))
+        if !fragment.isEmpty { parts.append(fragment) }
+      }
+    }
+    return parts.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  private static func firstNonEmpty(_ values: String...) -> String {
+    for value in values {
+      let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !trimmed.isEmpty { return trimmed }
+    }
+    return ""
   }
 
   private static func hasMore(_ raw: [String: Any]) -> Bool {

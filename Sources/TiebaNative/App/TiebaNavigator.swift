@@ -19,6 +19,11 @@ import UIKit
 @MainActor
 protocol TiebaTabReselectable: UIViewController {
   func tabReselected()
+  func tabDoubleTapped()
+}
+
+extension TiebaTabReselectable {
+  func tabDoubleTapped() {}
 }
 
 /// tab 根屏的路由参数投递面：tab 根屏不入栈（navigate 只切 tab），
@@ -122,6 +127,16 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
         let screen = host.children.first as? TiebaTabReselectable
       {
         screen.tabReselected()
+      }
+    }
+    tab.onDoubleTap = { [weak self] idx in
+      guard let self else { return }
+      if let host = self.tabRootHosts[idx],
+        let screen = host.children.first as? TiebaTabReselectable
+      {
+        screen.tabDoubleTapped()
+      } else if idx == TiebaTabIndex.notifications {
+        TiebaMessageAPI.markAllReadInBackground()
       }
     }
     tabBar = tab

@@ -156,7 +156,7 @@ public final class TiebaRowPageDriver {
     // 整页内容指纹算一次（O(行数)）：判"追加"与算差量共用同一份，不重复求哈希。
     let entries = TiebaRowDiff.entries(for: rows)
     let appendOnly = isAppend(entries)
-    if fresh, !appendOnly {
+    if pageKey.isEmpty || (fresh && !appendOnly) {
       pageSeq += 1
       pageKey = "\(keyPrefix)-\(pageSeq)"
     }
@@ -222,7 +222,7 @@ public final class TiebaRowPageDriver {
   ) {
     publishSeq += 1
     let seq = publishSeq
-    if fresh, !appendOnly {
+    if pageKey.isEmpty || (fresh && !appendOnly) {
       pageSeq += 1
       pageKey = "\(keyPrefix)-\(pageSeq)"
     }

@@ -104,6 +104,7 @@ final class TiebaPostRowView: UIView {
   private var gifBadges: [ObjectIdentifier: UILabel] = [:]
   private var videoView: TiebaInlineVideoView?
   private var audioView: TiebaAudioPillView?
+  private var pollCardView: TiebaThreadPollCardView?
   private let subPostsControl = UIControl()
   /// 楼中楼预览框：浅底圆角矩形，垫在预览文字下面（非交互）。
   private let subPostsBox = UIView()
@@ -362,6 +363,7 @@ final class TiebaPostRowView: UIView {
       videoPlaceholderView.frame = frame
       videoPlaceholderView.configure(icon: placeholder.icon, text: placeholder.text, palette: model.palette)
     }
+    layoutPoll(model: model, plan: plan)
     layoutSubPosts(model: model, plan: plan)
     layoutToolbar(model: model, plan: plan)
     loadEmoticonsIfNeeded(model: model)
@@ -401,6 +403,9 @@ final class TiebaPostRowView: UIView {
     updateToolbarPills(observeState: false)
     videoView?.applyPalette(palette)
     audioView?.applyPalette(palette)
+    if let poll = model?.poll, let pollCardView, !pollCardView.isHidden {
+      pollCardView.configure(poll: poll, palette: palette)
+    }
   }
 
   /// 帖子内部固定扁平：主贴、父楼摘要、楼层回复共用同一条纯内容表面。
@@ -466,6 +471,7 @@ final class TiebaPostRowView: UIView {
     audioView?.removeFromSuperview()
     videoView = nil
     audioView = nil
+    pollCardView?.isHidden = true
     imageBadge.isHidden = true
     self.hideGifBadges()
   }
@@ -1007,6 +1013,24 @@ final class TiebaPostRowView: UIView {
     }
   }
 
+  private func layoutPoll(model: TiebaPostRowModel, plan: TiebaPostRowPlan) {
+    guard let poll = model.poll, let frame = plan.pollFrame else {
+      pollCardView?.isHidden = true
+      return
+    }
+    if pollCardView == nil {
+      let card = TiebaThreadPollCardView()
+      card.onVote = { [weak self] optionIds in
+        self?.onEvent?(.votePoll(optionIds))
+      }
+      addSubview(card)
+      pollCardView = card
+    }
+    pollCardView?.isHidden = false
+    pollCardView?.frame = frame
+    pollCardView?.configure(poll: poll, palette: model.palette)
+  }
+
   private func layoutSubPosts(model: TiebaPostRowModel, plan: TiebaPostRowPlan) {
     guard let frame = plan.subPostsFrame else {
       subPostsControl.frame = .zero
@@ -1270,6 +1294,9 @@ final class TiebaPostRowView: UIView {
   @objc private func handleMenu() {
     TiebaSceneHaptics.fire("sheet-present")
     let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+    sheet.addAction(UIAlertAction(title: "回复", style: .default) { [weak self] _ in
+      self?.onEvent?(.reply)
+    })
     sheet.addAction(UIAlertAction(title: "复制内容", style: .default) { [weak self] _ in
       self?.onEvent?(.copyContent)
     })
@@ -1279,6 +1306,11 @@ final class TiebaPostRowView: UIView {
     sheet.addAction(UIAlertAction(title: "复制链接", style: .default) { [weak self] _ in
       self?.onEvent?(.copyLink)
     })
+    if model?.canDelete == true {
+      sheet.addAction(UIAlertAction(title: "删除", style: .destructive) { [weak self] _ in
+        self?.onEvent?(.delete)
+      })
+    }
     sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
     guard let presenter = TiebaViewHosts.viewController(for: self) else { return }
     if let popover = sheet.popoverPresentationController {

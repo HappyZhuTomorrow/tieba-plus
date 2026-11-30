@@ -1,18 +1,15 @@
 <div align="center">
 
-# 贴吧 Lite-IOS
+# Tieba Plus
 
-**第三方百度贴吧 iOS 客户端** ；最低 iOS 17
+**基于 [TiebaLite-IOS](https://github.com/toamdou/TiebaLite-IOS) 二次开发的第三方百度贴吧 iOS 客户端** ；最低 iOS 17
 
-[![Build iOS Unsigned IPA](https://github.com/toamdou/TiebaLite-IOS/actions/workflows/build-ipa.yml/badge.svg)](https://github.com/toamdou/TiebaLite-IOS/actions/workflows/build-ipa.yml)
-![Version](https://img.shields.io/badge/version-2.2.0-208AEF)
+[![Build iOS Unsigned IPA](https://github.com/linzifeng07/tieba-plus/actions/workflows/build-ipa.yml/badge.svg)](https://github.com/linzifeng07/tieba-plus/actions/workflows/build-ipa.yml)
+![Base Version](https://img.shields.io/badge/base-TiebaLite%202.2.0-208AEF)
 ![Platform](https://img.shields.io/badge/platform-iOS%2017%2B-208AEF)
 ![License](https://img.shields.io/badge/License-GPLv3-blue.svg)
 ![Stack](https://img.shields.io/badge/Swift%206%20%C2%B7%20UIKit-native-blue)
 
-<!-- ═══════════ 真机演示图 ═══════════
-     截图放 docs/screenshots/，覆盖同名文件即可更新：
-     home.png（关注页）/ explore.png（动态页）/ profile.png（我的页）/ settings.jpg（设置页） -->
 <img src="docs/screenshots/home.png" width="24%" alt="关注页" />
 <img src="docs/screenshots/explore.png" width="24%" alt="动态页" />
 <img src="docs/screenshots/profile.png" width="24%" alt="我的页" />
@@ -22,48 +19,57 @@
 
 ---
 
-## ✨ 功能一览
+> **二次修改声明（GPL-3.0）**
+> 本项目 Fork 自 [`toamdou/TiebaLite-IOS`](https://github.com/toamdou/TiebaLite-IOS)（原版 v2.2.0），在保留原项目结构与 **GNU GPL-3.0** 开源协议的前提下，进行了功能扩展与缺陷修复（最近修改日期：2026-11-30）。本项目为独立维护的二创修改版本，如遇到二创相关问题请在本仓库提交 Issue，勿打扰上游原作者。
+
+---
+
+## 🚀 相比原版 TiebaLite-IOS 的新增与修复
+
+- **发帖 / 回帖 / 楼中楼发言**：支持在吧内发新帖、帖子内回复、楼中楼回复，支持上传图片，完整接入官方 Protobuf 写接口（`cmd=309730` / `cmd=309731`）及安全验证码（九宫格点选 / 滑块 / AI 网页验证 / 图形验证码）闭环
+- **原生私信（IM）**：接入贴吧私信 WebSocket 协议（RSA+AES 握手、增量同步、实时推送、已读回执），支持在「消息 → 私信」查看会话、从用户主页发起私信、发送文字/贴吧表情与图片私信
+- **消息中心红点与双击快捷交互**：
+  - 顶部四栏（「回复我的」「提到我的」「赞我的」「私信」）各自独立显示未读小红点
+  - **双击底栏「消息」**：一键已读，立即清除全部四栏红点、列表红点、私信未读与角标
+  - **双击顶部任意分类标签**：自动切换并循环滚动定位到带有红点的未读消息
+- **帖子投票卡片**：支持查看并参与帖子内投票
+- **彻底移除直播内容**：移除信息流及各入口中的直播卡片与直播相关展示
+- **关键 Bug 修复**：
+  - 修复**用户拉黑与解除黑名单**失效问题（切换至官方 Protobuf `setUserBlack` `cmd=309697`，并保留旧版签名接口兜底）
+  - 修复**「赞我的」**列表不显示图标、用户名与正文的问题
+  - 修复**帖子评论区**偶尔显示评论数但列表未刷新、需反复切换「仅看楼主」才加载的问题
+
+---
+
+## ✨ 完整功能一览
 
 ### ✅ 已实现
 
-**浏览**
+**浏览与互动**
 
 - ✅ 关注页：关注吧列表、最近访问、关注吧动态
-- ✅ 动态页：推荐 / 关注 / 热榜
-- ✅ 吧页：分类浏览、排序、吧资料、单吧签到、关注 / 取关
-- ✅ 帖子页：楼层列表、楼中楼（子回复）、父回复引用、楼层排序
+- ✅ 动态页：推荐 / 关注 / 热榜（已过滤广告与直播）
+- ✅ 吧页：分类浏览、排序、吧资料、单吧签到、关注 / 取关、**发新帖（支持配图）**
+- ✅ 帖子页：楼层列表、楼中楼、父回复引用、楼层排序、**回复 / 楼中楼发言（支持配图与验证码）**、**帖子投票**
 - ✅ 搜索：吧 / 帖 / 人
-- ❓ 消息中心：回复我的 / 提到我的（未经测试，可能存在Bug）
-- ✅ 用户主页：资料与发帖浏览
-- ✅ 历史记录与收藏夹
-
-**互动**
-
+- ✅ 消息中心：回复我的 / 提到我的 / 赞我的 / **原生私信（文字、表情、发图）**，分栏红点、双击定位未读、双击底栏一键已读
+- ✅ 用户主页：资料与发帖浏览、关注 / 取关、**私信入口**、**拉黑 / 取消拉黑**
+- ✅ 历史记录、收藏夹、屏蔽词 / 屏蔽用户 / 云端黑名单 / 屏蔽吧
 - ✅ 登录：百度通行证 WebView 授权
-- ✅ 点赞 / 取消点赞（帖子、楼层）
-- ✅ 收藏 / 取消收藏帖子
-- ✅ 一键签到：批量吧签到 + 灵动岛 Live Activity 实时进度
+- ✅ 点赞 / 取消点赞、收藏 / 取消收藏、一键签到 + 灵动岛 Live Activity
 
 **体验**
 
 - ✅ 深色模式（含 AMOLED 纯黑）
-- ✅ 液态玻璃顶栏 / 底栏与原生转场（iOS 26+）
-- ✅ 触感反馈
-- ✅ 图片查看器
-- ✅ 视频播放
-- ✅ 广告 / 直播内容过滤
-- ❓ 屏蔽：屏蔽词 / 屏蔽用户 / 屏蔽吧
-- ✅ 阅读字号、省流量模式、图片加载质量三档
-- ✅  App scheme 深链
-- ✅ iPad 适配
+- ✅ 液态玻璃顶栏 / 底栏与原生转场（iOS 26+，兼容 iOS 17+）
+- ✅ 触感反馈、图片查看器、视频播放、阅读字号、省流量模式、iPad 适配
 
-### ❌ 未实现
+### ❌ 仍未实现
 
-- ❌ 发帖 / 回复 / 楼中楼发言 —— 只读 + 轻互动，无法发言
-- ❌ 私信
-- ❌ 推送通知（应用不带推送权限）
-- ❌ 直播观看（信息流中已过滤）
-- ❌ 投票等帖子内互动插件
+- ❌ 远程推送通知（无付费开发者证书推送权限，采用前后台拉取同步）
+- ❌ 直播观看（已刻意移除）
+
+---
 
 ## 📁 项目结构
 
@@ -73,45 +79,37 @@ Extensions/TiebaLiveActivity/ 灵动岛小组件扩展（独立 target）
 Sources/TiebaNative/        主模块（唯一 Swift module，按功能分区）
   App/                        引导、会话、路由与导航壳、深链、更新
   Core/                       存储（SQLite/KV/Keychain/Cookie）、偏好、后台任务、触觉、几何
-    Networking/               所有 HTTP API 客户端
+    IM/                       原生贴吧私信 WebSocket 客户端、协议、加解密与本地库
+    Networking/               所有 HTTP / Protobuf API 客户端
     Proto/                    protobuf 编解码、视图模型映射、生成代码
   UI/                         Chrome（顶栏/底栏）、通用控件、原生行列表、图片与查看器
   Features/                   按页面分：Home / Explore / Forum / Thread / Search
                               / Profile / Messages / Settings / Auth / Web
 Vendor/                     源码内嵌的第三方库（Nuke、JXPhotoBrowser、SwiftProtobuf）
 Signing/                    设备签名描述文件（内容不入库，CI 现场生成占位件）
-Tools/                     占位描述文件生成、产物隐私清洗
 ```
 
-构建入口与标签：`bazel build //:App`，主模块 `//Sources/TiebaNative:TiebaNative`。
+本地构建：`bazel build //:AppStripped --config=ci --config=release`
 
+## 📱 安装（SideStore / AltStore）
 
-## 🤖 GitHub Actions 自动打包（未签名 IPA）
+从本仓库 [Releases](https://github.com/linzifeng07/tieba-plus/releases) 或 GitHub Actions 下载**未签名 IPA**，通过 SideStore / AltStore 使用自己的 Apple ID 重签侧载安装。
 
-仓库自带工作流 [`.github/workflows/build-ipa.yml`](.github/workflows/build-ipa.yml)：在 GitHub 的 macOS runner 上用 Bazel 出真机 arm64 产物（ad-hoc 身份 = 无签名口径）并打包 `.ipa`。
-
-**两种触发方式：**
-
-1. **手动构建**：仓库页 → **Actions** → **Build iOS Unsigned IPA** → **Run workflow**（可选 Release / Debug）→ 一次同时编译 `main` 与 `ios17` 两个分支，在本次运行页面下载两个 Artifact：`TiebaLite-<版本>.ipa`（**iOS 26+**）与 `TiebaLite-<版本>-IOS17.ipa`（**最低 iOS 17**，同一套功能）；
-
-## 📱 通过 SideStore / AltStore 安装
-
-CI 产出的是**未签名 IPA**，不能直接安装，需要 SideStore / AltStore 用你自己的 Apple ID 重签后侧载：
-
-免费 Apple ID 的限制：签名 **7 天有效**（SideStore 可自动刷新）、最多同时签 **3 个 App**、部分能力（推送 / App Groups 等）不可用。
+---
 
 ## 🙏 致谢
 
-本项目站在这些项目的肩膀上：
+本项目基于以下优秀开源项目，特此致谢：
 
+- [toamdou/TiebaLite-IOS](https://github.com/toamdou/TiebaLite-IOS) — 纯原生 Swift/UIKit iOS 版上游原项目
 - [HuanCheng65/TiebaLite](https://github.com/HuanCheng65/TiebaLite) — Kotlin 原版
 - [zzc10086/TiebaLite](https://github.com/zzc10086/TiebaLite) — Kotlin 版 fork
-- [Starry-OvO/aiotieba](https://github.com/Starry-OvO/aiotieba) — 贴吧协议字段参考
+- [Starry-OvO/aiotieba](https://github.com/Starry-OvO/aiotieba) — 贴吧协议与私信/拉黑接口参考
 - [n0099/tbclient.protobuf](https://github.com/n0099/tbclient.protobuf) — 百度贴吧客户端 protobuf 定义合集
 
 ## 📄 许可证
 
-本项目以 [GPL-3.0](LICENSE) 协议开源。
+本项目严格沿用上游项目的 [GNU General Public License v3.0 (GPL-3.0)](LICENSE) 协议开源。
 
 ## ⚠️ 免责声明
 

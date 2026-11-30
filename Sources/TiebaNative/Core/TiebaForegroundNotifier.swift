@@ -32,6 +32,7 @@ final class TiebaForegroundNotifier {
     }
     if UIApplication.shared.applicationState == .active {
       poll()
+      TiebaIMClient.shared.connectAndSyncIfNeeded()
     }
   }
 
@@ -40,6 +41,7 @@ final class TiebaForegroundNotifier {
   func handleDidBecomeActive() {
     guard started else { return }
     poll()
+    TiebaIMClient.shared.connectAndSyncIfNeeded()
   }
 
   private func syncBackgroundRegistration() {
@@ -89,6 +91,7 @@ final class TiebaForegroundNotifier {
         return
       }
       self.refreshTabBadge()
+      NotificationCenter.default.post(name: TiebaMessageAPI.countsDidUpdateNotification, object: nil)
     }
   }
 
@@ -96,10 +99,10 @@ final class TiebaForegroundNotifier {
   /// 消息页自己的 markSeen 也写同一处）。
   private func refreshTabBadge() {
     let uid = TiebaBackgroundSnapshot.shared.uid
-    guard !uid.isEmpty,
-      let counts = TiebaBackgroundSync.shared.getNotificationCounts(uid: uid)
-    else { return }
-    let total = counts["total"] as? Int ?? 0
+    guard !uid.isEmpty else { return }
+    let notifTotal = (TiebaBackgroundSync.shared.getNotificationCounts(uid: uid)?["total"] as? Int) ?? 0
+    let dmUnread = TiebaIMClient.shared.totalUnreadCount()
+    let total = notifTotal + dmUnread
     TiebaAppHooks.setTabBadge(
       index: TiebaTabIndex.notifications,
       text: total > 99 ? "99+" : (total > 0 ? String(total) : "")

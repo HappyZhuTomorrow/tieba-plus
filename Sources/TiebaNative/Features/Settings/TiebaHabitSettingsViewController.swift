@@ -17,7 +17,7 @@ final class TiebaHabitSettingsViewController: TiebaFormPageController {
     ("2", "热门"), ("0", "正序"), ("1", "倒序"),
   ]
   private static let fabFunctions: [(value: String, label: String)] = [
-    ("refresh", "刷新"), ("back_to_top", "回到顶部"), ("hide", "不显示"),
+    ("refresh", "刷新"), ("post", "发帖"), ("back_to_top", "回到顶部"), ("hide", "不显示"),
   ]
   private static let timestampStyles: [(value: String, label: String)] = [
     ("relative", "相对时间（刚刚、x分钟前）"), ("absolute", "绝对时间（年-月-日 时:分）"),
@@ -216,8 +216,8 @@ final class TiebaHabitSettingsViewController: TiebaFormPageController {
           toggle("hideBlockedContent", "隐藏屏蔽内容", "nosign", default: false),
           toggle("blockVideo", "不显示视频贴", "video.slash.fill", default: false),
           toggle(
-            "filterAdThreads", "过滤广告与直播贴", "cup.and.saucer.fill", default: true,
-            subtitle: "关闭后信息流与吧内的广告、直播卡片原样展示"),
+            "filterAdThreads", "过滤广告贴", "cup.and.saucer.fill", default: true,
+            subtitle: "直播内容已彻底移除并永久过滤；关闭本开关仅恢复普通广告卡片展示"),
           toggle(
             "filterDeletedThreads", "过滤已删除的动态帖", "trash.slash.fill", default: true,
             subtitle: "动态流里原帖或引用的回复已删除、点进去只显示「帖子已被删除」的卡片直接隐藏"),

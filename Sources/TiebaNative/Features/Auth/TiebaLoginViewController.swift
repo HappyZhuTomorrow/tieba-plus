@@ -327,7 +327,7 @@ final class TiebaLoginViewController: UIViewController, TiebaNativeScreen {
       var account = try await TiebaSession.fetchLoginAccount(bduss: bduss)
       account.sToken = stoken
       account.cookie = cookies.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
-      account.zid = cookies["BAIDUZID"] ?? cookies["ZID"] ?? cookies["BAIDUID"] ?? ""
+      account.zid = cookies["BAIDUZID"] ?? cookies["ZID"] ?? ""
       let activated = try await TiebaSession.activate(account)
       TiebaSceneHaptics.fire("action-success")
       phase = .success

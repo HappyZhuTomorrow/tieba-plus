@@ -232,6 +232,18 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
 
   /// 栏按钮建一次：数据落地只换更多菜单内容（重建 UIBarButtonItem 会把展开中的
   /// 菜单顶掉；见 updateHeader）。
+  private lazy var composeItem: UIBarButtonItem = {
+    let item = UIBarButtonItem(
+      image: UIImage(systemName: "square.and.pencil"),
+      style: .plain,
+      target: nil,
+      action: nil
+    )
+    item.accessibilityLabel = "发帖"
+    item.primaryAction = UIAction { [weak self] _ in self?.openThreadComposer() }
+    return item
+  }()
+
   private lazy var searchItem: UIBarButtonItem = {
     let item = UIBarButtonItem(
       image: UIImage(systemName: "magnifyingglass"),
@@ -251,8 +263,8 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
   }()
 
   private func barItems() -> [UIBarButtonItem]? {
-    // UIKit 语义：下标 0 在最右——视觉从左到右是 [搜索][更多]（与旧页一致）。
-    [moreItem, searchItem]
+    // UIKit 语义：下标 0 在最右——视觉从左到右是 [发帖][搜索][更多]。
+    [moreItem, searchItem, composeItem]
   }
 
   private func refreshMoreMenu() {
@@ -288,6 +300,33 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
     TiebaNavigator.shared.navigate(
       .forumSearch(name: forumName, forumId: card?.forumId ?? routeForumId)
     )
+  }
+
+  private func openThreadComposer() {
+    guard isLoggedIn else {
+      pill.showResult(success: false, text: "请先登录")
+      TiebaNavigator.shared.navigate(.login)
+      return
+    }
+    let forumId = card?.forumId.isEmpty == false ? card!.forumId : routeForumId
+    guard !forumId.isEmpty else {
+      pill.showResult(success: false, text: "贴吧信息加载中，请稍候")
+      return
+    }
+    TiebaSceneHaptics.fire("press")
+    let composer = TiebaThreadComposerViewController(
+      forumId: forumId,
+      forumName: forumName
+    ) { [weak self] result in
+      guard let self else { return }
+      self.pill.showResult(success: true, text: "发帖成功")
+      self.isUserRefresh = true
+      self.load(tab: self.currentTab, page: 1)
+      if !result.threadId.isEmpty {
+        TiebaNavigator.shared.navigate(.thread(id: result.threadId))
+      }
+    }
+    presenterViewController.present(composer, animated: true)
   }
 
   private func shareForum() {
@@ -1151,14 +1190,29 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
     // 原 GlassView（clear 玻璃）的 UIKit 对位：系统玻璃圆钮（iOS 26）；17 退回经典 gray。
     var config: UIButton.Configuration = if #available(iOS 26.0, *) { .glass() } else { .gray() }
     config.cornerStyle = .capsule
+    let symbolName: String
+    switch fabFunction {
+    case "back_to_top": symbolName = "arrow.up"
+    case "post": symbolName = "square.and.pencil"
+    default: symbolName = "arrow.clockwise"
+    }
     config.image = UIImage(
-      systemName: fabFunction == "back_to_top" ? "arrow.up" : "arrow.clockwise",
+      systemName: symbolName,
       withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .semibold)
     )
     config.baseForegroundColor = TiebaSimpleRowPalette.default.base.text
     fab.configuration = config
-    fab.accessibilityLabel = fabFunction == "back_to_top" ? "回到顶部" : "刷新"
-    fab.accessibilityHint = fabFunction == "back_to_top" ? "双击回到列表顶部" : "双击刷新当前分段"
+    switch fabFunction {
+    case "back_to_top":
+      fab.accessibilityLabel = "回到顶部"
+      fab.accessibilityHint = "双击回到列表顶部"
+    case "post":
+      fab.accessibilityLabel = "发帖"
+      fab.accessibilityHint = "双击发表新主题贴"
+    default:
+      fab.accessibilityLabel = "刷新"
+      fab.accessibilityHint = "双击刷新当前分段"
+    }
   }
 
   private func handleFabPress() {
@@ -1166,6 +1220,8 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
     case "back_to_top":
       revealFabIfHidden()
       list.scrollToTop(animated: true)
+    case "post":
+      openThreadComposer()
     default:
       refreshFromFab()
     }

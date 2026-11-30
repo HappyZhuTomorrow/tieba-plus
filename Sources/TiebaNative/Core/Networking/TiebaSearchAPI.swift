@@ -80,6 +80,7 @@ enum TiebaSearchAPI {
     let list = (data["post_list"] as? [Any]) ?? (data["postList"] as? [Any]) ?? []
     let hits = list.compactMap { element -> ThreadHit? in
       guard let item = element as? [String: Any] else { return nil }
+      guard !TiebaViewModelMapper.isLiveThread(item) else { return nil }
       let id = TiebaSimpleRowParser.string(item["tid"] ?? item["id"]) ?? ""
       guard !id.isEmpty else { return nil }
       var hit = ThreadHit()
@@ -168,6 +169,7 @@ enum TiebaSearchAPI {
     let data = (root["data"] as? [String: Any]) ?? root
     let list = array(data["post_list"] ?? data["postList"] ?? data) ?? []
     let hits = list.compactMap { item -> PostHit? in
+      guard !TiebaViewModelMapper.isLiveThread(item) else { return nil }
       let threadId = TiebaSimpleRowParser.string(item["tid"] ?? item["id"]) ?? ""
       guard !threadId.isEmpty else { return nil }
       let postInfo = item["post_info"] as? [String: Any] ?? item["postInfo"] as? [String: Any]
@@ -422,7 +424,8 @@ enum TiebaSearchAPI {
       cookies.append("BAIDUID_BFESS=\(baiduId)")
     }
     cookies.append("mo_originid=2")
-    if !snapshot.zid.isEmpty { cookies.append("BAIDUZID=\(snapshot.zid)") }
+    let validZid = TiebaSocialAPI.effectiveZid(from: snapshot)
+    if !validZid.isEmpty { cookies.append("BAIDUZID=\(validZid)") }
 
     let refererValue = referer
       ?? "https://tieba.baidu.com/mo/q/hybrid/search?keyword=\(escape(keyword))"

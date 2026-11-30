@@ -37,8 +37,10 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
   private var lastParentTravel: CGFloat = 0
   private var emptyLeadingConstraint: NSLayoutConstraint?
   private var emptyTrailingConstraint: NSLayoutConstraint?
+  private let replyBar = TiebaSubpostReplyBar()
 
   override var reachEndThreshold: CGFloat { 0.5 }
+  override var pillBottomInset: CGFloat { 76 }
   override var emptySecondaryText: String { "成为第一个加入这场对话的人" }
 
   /// 类型化入口：floor = nil 表示楼层未知（显示「第?楼」，首包后由 floorPost.floor 补）。
@@ -243,6 +245,10 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     applyPalette()
     // 父楼在 list 之外，主题变化需要重建它的富文本/媒体配色，而不只是换 label 颜色。
     parentModel = nil
+    replyBar.configure(
+      placeholder: displayFloor.isEmpty ? "回复这一楼…" : "回复第\(displayFloor)楼…",
+      palette: list.palette.base
+    )
     // 宽度闸门与"宽度未就位就暂存"都归 driver，这里只判"已经发布过一页"。
     if pageKey.isEmpty == false {
       publish(fresh: false)
@@ -279,6 +285,20 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     list.onScroll = { [weak self] scrollView in
       self?.updateParentHeaderOffset(scrollView)
     }
+    replyBar.translatesAutoresizingMaskIntoConstraints = false
+    replyBar.onTap = { [weak self] in self?.openReplyComposer(replySubPost: nil) }
+    replyBar.configure(
+      placeholder: displayFloor.isEmpty ? "回复这一楼…" : "回复第\(displayFloor)楼…",
+      palette: list.palette.base
+    )
+    view.addSubview(replyBar)
+    NSLayoutConstraint.activate([
+      replyBar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+      replyBar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+      replyBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
+      replyBar.heightAnchor.constraint(equalToConstant: 46),
+    ])
+    view.bringSubviewToFront(pill)
     reload()
   }
 
@@ -288,7 +308,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     let contextHeight = parentModel == nil ? 0 : (parentHeightConstraint?.constant ?? 0)
     // 顶部让出父楼那一块（父楼随后会随滚动一起滑走，见 updateParentHeaderOffset）。
     list.contentInsetTop = view.safeAreaInsets.top + contextHeight
-    list.contentInsetBottom = view.safeAreaInsets.bottom + 24
+    list.contentInsetBottom = view.safeAreaInsets.bottom + 72
     // 父楼与列表同一内容列：不再额外收 12pt（收窄会让父楼比下面的楼中楼窄一圈、
     // 头像/正文整体右偏 12pt —— 用户报的"严重右偏"就是这个）。
     let inset = list.horizontalInset
@@ -578,10 +598,11 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
       TiebaClipboard.setString(threadURL(postId: post.id))
       TiebaSceneHaptics.fire("action-success")
       pill.showResult(success: true, text: "已复制")
+    case .reply:
+      openReplyComposer(replySubPost: post)
     case .delete:
-      // 只读客户端：保留事件兼容，无写动作。
-      break
-    case .subPosts:
+      confirmDeleteSubPost(post)
+    case .subPosts, .votePoll:
       break
     case .image(let mediaIndex, let rect):
       openImageBrowser(post: post, index: mediaIndex, rect: rect)
@@ -617,11 +638,13 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
       TiebaClipboard.setString(threadURL(postId: post.id))
       TiebaSceneHaptics.fire("action-success")
       pill.showResult(success: true, text: "已复制")
+    case .reply:
+      openReplyComposer(replySubPost: nil)
     case .image(let mediaIndex, let rect):
       openParentImageBrowser(index: mediaIndex, rect: rect)
     case .link(let url):
       TiebaLinkOpener.open(url)
-    case .delete, .subPosts, .toggleSeeLz, .selectSort:
+    case .delete, .subPosts, .votePoll, .toggleSeeLz, .selectSort:
       break
     }
   }
@@ -810,5 +833,143 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     item.primaryAction = UIAction { [weak self] _ in self?.openThread() }
     item.tintColor = TiebaChromeTheme.current.navTint
     return [item]
+  }
+
+  // MARK: - 楼中楼回复 / 删除
+
+  private func openReplyComposer(replySubPost: TiebaThreadPost?) {
+    guard requireLogin() else { return }
+    let floorNum = Int(displayFloor) ?? floorPost?.floor
+    let composer = TiebaReplyComposerViewController(
+      target: .floor(
+        forumId: forumId,
+        forumName: forumName,
+        threadId: threadId,
+        quotePostId: postId,
+        floorNumber: floorNum,
+        replySubPostId: replySubPost?.id,
+        replyUserName: replySubPost?.displayName
+      )
+    ) { [weak self] _ in
+      guard let self else { return }
+      self.pill.showResult(success: true, text: "回复成功")
+      self.reload()
+    }
+    presenterViewController.present(composer, animated: true)
+  }
+
+  private func confirmDeleteSubPost(_ post: TiebaThreadPost) {
+    guard requireLogin() else { return }
+    let alert = UIAlertController(
+      title: "删除回复",
+      message: "确定要删除这条楼中楼回复吗？删除后无法恢复。",
+      preferredStyle: .alert
+    )
+    alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+    alert.addAction(UIAlertAction(title: "删除", style: .destructive) { [weak self] _ in
+      self?.performDeleteSubPost(post)
+    })
+    presenterViewController.present(alert, animated: true)
+  }
+
+  private func performDeleteSubPost(_ post: TiebaThreadPost) {
+    let key = "deleteSub:\(post.id)"
+    guard runOnce(key) else { return }
+    pill.show(text: "正在删除…", progress: nil)
+    Task { @MainActor in
+      defer { finishOnce(key) }
+      do {
+        try await TiebaThreadActionAPI.deleteReply(
+          threadId: threadId,
+          forumId: forumId,
+          forumName: forumName,
+          postId: post.id
+        )
+        subPosts.removeAll { $0.id == post.id }
+        publish(fresh: false)
+        TiebaSceneHaptics.fire("action-success")
+        pill.showResult(success: true, text: "已删除回复")
+      } catch {
+        TiebaSceneHaptics.fire("action-fail")
+        let detail = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        pill.showResult(success: false, text: detail.isEmpty ? "删除失败" : detail)
+      }
+    }
+  }
+}
+
+private final class TiebaSubpostReplyBar: UIControl {
+  var onTap: (() -> Void)?
+
+  private let glass = TiebaGlassContainerView.makeEffect(clear: true)
+  private let background = UIView()
+  private let iconView = UIImageView()
+  private let label = UILabel()
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    clipsToBounds = false
+    layer.cornerRadius = 23
+    layer.cornerCurve = .continuous
+    layer.shadowColor = UIColor.black.cgColor
+    layer.shadowOpacity = 0.12
+    layer.shadowRadius = 14
+    layer.shadowOffset = CGSize(width: 0, height: 6)
+
+    glass.isUserInteractionEnabled = false
+    glass.clipsToBounds = true
+    glass.layer.cornerRadius = 23
+    glass.layer.cornerCurve = .continuous
+    addSubview(glass)
+
+    background.isUserInteractionEnabled = false
+    background.clipsToBounds = true
+    background.layer.cornerRadius = 23
+    background.layer.cornerCurve = .continuous
+    addSubview(background)
+
+    iconView.image = UIImage(
+      systemName: "square.and.pencil",
+      withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)
+    )
+    iconView.contentMode = .scaleAspectFit
+    iconView.isUserInteractionEnabled = false
+    addSubview(iconView)
+
+    label.font = .systemFont(ofSize: 15, weight: .regular)
+    label.isUserInteractionEnabled = false
+    addSubview(label)
+
+    addTarget(self, action: #selector(handleTap), for: .touchUpInside)
+    isAccessibilityElement = true
+    accessibilityTraits = .button
+    accessibilityLabel = "发表楼中楼回复"
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  func configure(placeholder: String, palette: TiebaFeedRowPalette) {
+    let dark = palette.isNight || traitCollection.userInterfaceStyle == .dark
+    glass.overrideUserInterfaceStyle = dark ? .dark : .light
+    background.backgroundColor = palette.card.withAlphaComponent(dark ? 0.30 : 0.18)
+    layer.shadowOpacity = dark ? 0.30 : 0.12
+    iconView.tintColor = palette.primary
+    label.text = placeholder
+    label.textColor = TiebaAccessibleColors.metadata
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    glass.frame = bounds
+    background.frame = bounds
+    layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: layer.cornerRadius).cgPath
+    iconView.frame = CGRect(x: 16, y: (bounds.height - 18) / 2, width: 18, height: 18)
+    label.frame = CGRect(x: 42, y: 0, width: max(bounds.width - 58, 0), height: bounds.height)
+  }
+
+  @objc private func handleTap() {
+    TiebaSceneHaptics.fire("press")
+    onTap?()
   }
 }

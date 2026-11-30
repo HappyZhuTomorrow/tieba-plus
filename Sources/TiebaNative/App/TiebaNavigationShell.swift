@@ -72,12 +72,20 @@ public final class TiebaMainTabBarController: UITabBarController {
   /// 标 @MainActor：回调体要访问宿主/页面的 @MainActor 状态（TiebaNavigator.install 里那段），
   /// 声明成主 actor 闭包后调用方无需 MainActor.assumeIsolated。
   var onReselect: (@MainActor (Int) -> Void)?
+  /// 启用双击判定的 tab 被双击时回调（如底栏「消息」双击一键已读）。
+  var onDoubleTap: (@MainActor (Int) -> Void)?
+  /// 仅对这些路由索引启用双击判定；其余 tab 单击重按保持零延迟。
+  var doubleTapTabs: Set<Int> = [TiebaTabIndex.notifications]
 
   private var theme: TiebaChromeTheme = .default
 
   /// 底栏选中的去重（viewController 版与 UITab 版回调可能各来一发，同一 index 50ms 内只处理一次）。见 Q7-6。
   private var lastTabSelectionIndex = -1
   private var lastTabSelectionAt: TimeInterval = 0
+  /// 双击判定状态（仅对 doubleTapTabs 生效：覆盖「在当前 tab 双击」和「从其他 tab 快速双击」两种路径）。
+  private var lastDoubleTapIndex = -1
+  private var lastDoubleTapAt: TimeInterval = 0
+  private var pendingReselectWork: DispatchWorkItem?
 
   public override func viewDidLoad() {
     super.viewDidLoad()
@@ -287,11 +295,46 @@ extension TiebaMainTabBarController: UITabBarControllerDelegate {
     lastTabSelectionAt = now
     let selected = indexOfSelected
     if index == selected {
-      // 重按已选中 tab（回顶/刷新由各 tab 根屏的 tabReselected 受理），档位
-      // 对齐原 JS handleTabReselect 的 'press'。
-      TiebaSceneHaptics.fire("press")
-      onReselect?(index)
+      if doubleTapTabs.contains(index) {
+        if index == lastDoubleTapIndex, now - lastDoubleTapAt < 0.38 {
+          pendingReselectWork?.cancel()
+          pendingReselectWork = nil
+          lastDoubleTapIndex = -1
+          lastDoubleTapAt = 0
+          onDoubleTap?(index)
+          return
+        }
+        lastDoubleTapIndex = index
+        lastDoubleTapAt = now
+        pendingReselectWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+          guard let self else { return }
+          self.pendingReselectWork = nil
+          TiebaSceneHaptics.fire("press")
+          self.onReselect?(index)
+        }
+        pendingReselectWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: work)
+      } else {
+        pendingReselectWork?.cancel()
+        pendingReselectWork = nil
+        lastDoubleTapIndex = -1
+        lastDoubleTapAt = 0
+        // 重按已选中 tab（回顶/刷新由各 tab 根屏的 tabReselected 受理），档位
+        // 对齐原 JS handleTabReselect 的 'press'。
+        TiebaSceneHaptics.fire("press")
+        onReselect?(index)
+      }
     } else {
+      pendingReselectWork?.cancel()
+      pendingReselectWork = nil
+      if doubleTapTabs.contains(index) {
+        lastDoubleTapIndex = index
+        lastDoubleTapAt = now
+      } else {
+        lastDoubleTapIndex = -1
+        lastDoubleTapAt = 0
+      }
       // 换 tab：档位对齐原 JS 底栏按钮的 'segment'。程序化赋值 selectedTab
       // 不触发本回调，深链切 tab 不会误振。
       TiebaSceneHaptics.fire("segment")

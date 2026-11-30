@@ -400,7 +400,9 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
     rowInputsVersion += 1
     if let card = result.card {
       self.card = card
-      if !card.tbs.isEmpty { TiebaBackgroundSnapshot.shared.tbs = card.tbs }
+      if !card.tbs.isEmpty, !TiebaBackgroundSnapshot.shared.bduss.isEmpty {
+        TiebaBackgroundSnapshot.shared.tbs = card.tbs
+      }
       if !result.classifies.isEmpty { classifies = result.classifies }
     }
     if page == 1 {

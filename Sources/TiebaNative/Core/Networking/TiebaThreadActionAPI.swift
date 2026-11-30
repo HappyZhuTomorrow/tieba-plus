@@ -9,18 +9,28 @@ enum TiebaThreadActionAPI {
   static func setAgree(threadId: String, postId: String, agree: Bool, objType: Int = 3) async throws {
     guard !threadId.isEmpty, !postId.isEmpty else { throw TiebaForumAPIError.invalidResponse }
     let snapshot = TiebaBackgroundSnapshot.shared
-    // tbs 缺失就续期（TiebaSession.requireTbs → /c/s/login，与原 JS requireTbs 逐路径一致；
-    // 续期失败才抛"缺少 tbs"）。
-    var fields: [String: String] = [
-      "thread_id": threadId,
-      "post_id": postId,
-      "agree_type": "2",
-      "obj_type": String(objType),
-      "op_type": agree ? "0" : "1",
-      "tbs": try await TiebaSession.requireTbs(),
-    ]
-    if !snapshot.stoken.isEmpty { fields["stoken"] = snapshot.stoken }
-    _ = try await TiebaSocialAPI.signedPost(path: "/c/c/agree/opAgree", fields: fields)
+    func send(tbs: String) async throws {
+      var fields: [String: String] = [
+        "thread_id": threadId,
+        "post_id": postId,
+        "agree_type": "2",
+        "obj_type": String(objType),
+        "op_type": agree ? "0" : "1",
+        "tbs": tbs,
+      ]
+      if !snapshot.stoken.isEmpty { fields["stoken"] = snapshot.stoken }
+      _ = try await TiebaSocialAPI.signedPost(path: "/c/c/agree/opAgree", fields: fields)
+    }
+    let tbs = try await TiebaSession.requireTbs()
+    do {
+      try await send(tbs: tbs)
+    } catch TiebaForumAPIError.api(let code, let message) where shouldRetryWithFreshTbs(code: code, message: message) {
+      if let refreshed = try? await TiebaSession.refreshTbs(), !refreshed.isEmpty, refreshed != tbs {
+        try await send(tbs: refreshed)
+      } else {
+        throw TiebaForumAPIError.api(code: code, message: message)
+      }
+    }
   }
 
   /// 解析帖级写操作（点赞/收藏）真正的首楼 post id。

@@ -523,7 +523,16 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
 
   private func showErrorAlert(_ message: String) {
     let alert = UIAlertController(title: "发送失败", message: message, preferredStyle: .alert)
-    alert.addAction(UIAlertAction(title: "知道了", style: .default))
+    if message.contains("未登录") || message.contains("登录失败") || message.contains("缺少 tbs") {
+      alert.addAction(UIAlertAction(title: "重新登录", style: .default) { [weak self] _ in
+        self?.dismiss(animated: true) {
+          TiebaNavigator.shared.navigate(.login)
+        }
+      })
+      alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+    } else {
+      alert.addAction(UIAlertAction(title: "知道了", style: .default))
+    }
     present(alert, animated: true)
   }
 
@@ -895,6 +904,7 @@ private final class TiebaCaptchaViewController: UIViewController {
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .default()
     config.defaultWebpagePreferences.allowsContentJavaScript = true
+    config.defaultWebpagePreferences.preferredContentMode = .mobile
     let wv = WKWebView(frame: .zero, configuration: config)
     wv.translatesAutoresizingMaskIntoConstraints = false
     wv.navigationDelegate = self

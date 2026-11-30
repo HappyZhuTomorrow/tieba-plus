@@ -215,6 +215,7 @@ enum TiebaSession {
     try await syncCookies(account)
     try persist(account)
     saveSnapshot(account)
+    TiebaForumAPI.invalidateIdentityCache()
     saveProfileCache(account)
     // 换号清关注吧缓存（内存 + 磁盘，缓存不分账号，不清会短时串号）。
     TiebaFollowedForums.invalidate()
@@ -328,13 +329,45 @@ enum TiebaSession {
   }
 
   static func fetchTbs(bduss: String) async throws -> String {
-    let response = try await loginRequest(bduss: bduss)
-    guard (200..<300).contains(response.status),
+    if let response = try? await loginRequest(bduss: bduss),
+      (200..<300).contains(response.status),
       let body = TiebaJSON.object(from: response.body)
-    else { throw TiebaForumAPIError.invalidResponse }
-    let nested = body["data"] as? [String: Any]
-    let anti = (body["anti"] as? [String: Any]) ?? (nested?["anti"] as? [String: Any])
-    return TiebaJSON.string(anti, "tbs") ?? (nested.flatMap { TiebaJSON.string($0, "tbs") }) ?? ""
+    {
+      let errCode = TiebaJSON.int(body, "error_code") ?? TiebaJSON.int(body, "code") ?? 0
+      if errCode == 0 {
+        let nested = body["data"] as? [String: Any]
+        let anti = (body["anti"] as? [String: Any]) ?? (nested?["anti"] as? [String: Any])
+        let tbs = TiebaJSON.string(anti, "tbs") ?? (nested.flatMap { TiebaJSON.string($0, "tbs") }) ?? ""
+        if !tbs.isEmpty { return tbs }
+      }
+    }
+    // 兜底：走 tieba.baidu.com/dc/common/tbs 校验 Cookie 登录态并取 tbs。
+    return (try? await fetchWebTbs(bduss: bduss, stoken: TiebaBackgroundSnapshot.shared.stoken)) ?? ""
+  }
+
+  /// 调用 `https://tieba.baidu.com/dc/common/tbs` 校验 BDUSS/STOKEN 并返回 `tbs`（未登录时返回空串）。
+  static func fetchWebTbs(bduss: String, stoken: String) async throws -> String {
+    guard !bduss.isEmpty else { return "" }
+    var cookies = ["BDUSS=\(bduss)"]
+    if !stoken.isEmpty { cookies.append("STOKEN=\(stoken)") }
+    let response = try await TiebaHttpClient.shared.send(
+      urlString: "https://tieba.baidu.com/dc/common/tbs",
+      method: "GET",
+      headers: [
+        "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1",
+        "Accept": "application/json",
+        "Cookie": cookies.joined(separator: "; "),
+      ],
+      body: nil,
+      formParts: [],
+      requestId: "native-web-tbs-\(UUID().uuidString)",
+      timeoutMs: 12000
+    )
+    guard (200..<300).contains(response.status),
+      let body = TiebaJSON.object(from: response.body),
+      TiebaJSON.int(body, "is_login") == 1
+    else { return "" }
+    return TiebaJSON.string(body, "tbs") ?? ""
   }
 
   private static func loginRequest(bduss: String) async throws -> TiebaHttpRawResponse {

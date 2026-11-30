@@ -112,27 +112,107 @@ enum TiebaCookieStore {
 
   /// 读 cookie（name → value）。Foundation 走 cookies(for:)（Foundation 自己按
   /// 域/路径/secure 过滤）；WK 无"按 URL 过滤"的 API，只能全量读取后按域名筛
-  /// ——与旧包一致（登录回调轮询依赖这条路径读到 WebView 写下的 HttpOnly 凭据）。
+  /// ——跳过已过期项，并按域名长度/路径长度升序写入，保证 `tieba.baidu.com` 专属
+  /// Cookie（如贴吧 STOKEN）永远覆盖泛域 `.baidu.com` 同名项。
   static func get(urlString: String, webKit: Bool) async -> [String: String] {
     guard let url = URL(string: urlString) else { return [:] }
+    let now = Date()
     if webKit {
       guard let host = url.host, !host.isEmpty else { return [:] }
       return await withCheckedContinuation {
         (continuation: CheckedContinuation<[String: String], Never>) in
         WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
+          let matched = cookies
+            .filter { cookie in
+              guard !cookie.value.isEmpty else { return false }
+              if let expires = cookie.expiresDate, expires <= now { return false }
+              return Self.isMatchingDomain(host: host, cookieDomain: cookie.domain)
+            }
+            .sorted { lhs, rhs in
+              let lDomain = Self.normalizedDomain(lhs.domain)
+              let rDomain = Self.normalizedDomain(rhs.domain)
+              if lDomain.count != rDomain.count { return lDomain.count < rDomain.count }
+              if lhs.path.count != rhs.path.count { return lhs.path.count < rhs.path.count }
+              return (lhs.expiresDate ?? .distantFuture) < (rhs.expiresDate ?? .distantFuture)
+            }
           var result: [String: String] = [:]
-          for cookie in cookies where Self.isMatchingDomain(host: host, cookieDomain: cookie.domain) {
+          for cookie in matched {
             result[cookie.name] = cookie.value
           }
           continuation.resume(returning: result)
         }
       }
     }
+    let matched = (HTTPCookieStorage.shared.cookies(for: url) ?? [])
+      .filter { cookie in
+        guard !cookie.value.isEmpty else { return false }
+        if let expires = cookie.expiresDate, expires <= now { return false }
+        return true
+      }
+      .sorted { lhs, rhs in
+        let lDomain = Self.normalizedDomain(lhs.domain)
+        let rDomain = Self.normalizedDomain(rhs.domain)
+        if lDomain.count != rDomain.count { return lDomain.count < rDomain.count }
+        return lhs.path.count < rhs.path.count
+      }
     var result: [String: String] = [:]
-    for cookie in HTTPCookieStorage.shared.cookies(for: url) ?? [] {
+    for cookie in matched {
       result[cookie.name] = cookie.value
     }
     return result
+  }
+
+  /// 读取并按域名分组返回 WebKit 中匹配 host 的全部未过期 Cookie（供登录页精确区分
+  /// `tieba.baidu.com` 专属 `STOKEN` 与 `.baidu.com` 泛域 Cookie）。
+  static func getWebKitCookies(matchingHost host: String) async -> [(name: String, value: String, domain: String)] {
+    let now = Date()
+    return await withCheckedContinuation {
+      (continuation: CheckedContinuation<[(name: String, value: String, domain: String)], Never>) in
+      WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
+        let matched = cookies
+          .filter { cookie in
+            guard !cookie.value.isEmpty else { return false }
+            if let expires = cookie.expiresDate, expires <= now { return false }
+            return Self.isMatchingDomain(host: host, cookieDomain: cookie.domain)
+          }
+          .sorted { lhs, rhs in
+            let lDomain = Self.normalizedDomain(lhs.domain)
+            let rDomain = Self.normalizedDomain(rhs.domain)
+            if lDomain.count != rDomain.count { return lDomain.count < rDomain.count }
+            return lhs.path.count < rhs.path.count
+          }
+          .map { (name: $0.name, value: $0.value, domain: Self.normalizedDomain($0.domain)) }
+        continuation.resume(returning: matched)
+      }
+    }
+  }
+
+  /// 清理 WebKit 中百度登录相关的旧凭据 Cookie，防止 iPadOS/iOS 重新登录或换号时
+  /// 通行证直接命中旧会话并回传失效的 BDUSS/STOKEN。
+  static func clearBaiduAuthCookiesInWebKit() async {
+    let authNames: Set<String> = ["BDUSS", "BDUSS_BFESS", "STOKEN", "PTOKEN", "PASSID", "UBI"]
+    let store = WKWebsiteDataStore.default().httpCookieStore
+    let targets: [HTTPCookie] = await withCheckedContinuation { continuation in
+      store.getAllCookies { cookies in
+        let matched = cookies.filter { cookie in
+          Self.isMatchingDomain(host: "tieba.baidu.com", cookieDomain: cookie.domain)
+            || Self.isMatchingDomain(host: "wappass.baidu.com", cookieDomain: cookie.domain)
+            || Self.isMatchingDomain(host: "passport.baidu.com", cookieDomain: cookie.domain)
+        }.filter { authNames.contains($0.name.uppercased()) }
+        continuation.resume(returning: matched)
+      }
+    }
+    for cookie in targets {
+      await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        store.delete(cookie) { continuation.resume() }
+      }
+    }
+  }
+
+  nonisolated private static func normalizedDomain(_ raw: String) -> String {
+    var domain = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    while domain.hasPrefix(".") { domain.removeFirst() }
+    return domain
   }
 
   /// 清空两个存储。removeData 的 completion 不带错误，本操作没有失败通道，

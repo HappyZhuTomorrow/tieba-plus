@@ -588,12 +588,23 @@ enum TiebaForumAPI {
   /// KV 点查（与 cachedCuid 同一动机）。
   nonisolated(unsafe) private static var cachedClientId: String?
 
+  static func invalidateIdentityCache() {
+    identityLock.lock()
+    cachedClientId = nil
+    identityLock.unlock()
+  }
+
   static func clientIdValue() -> String {
     identityLock.lock()
     defer { identityLock.unlock() }
-    if let cached = cachedClientId { return cached }
+    if let cached = cachedClientId, !cached.isEmpty { return cached }
     var value = TiebaKvStore.shared.get(key: "@tiebalite:client_id") ?? ""
     if value.isEmpty { value = TiebaBackgroundSnapshot.shared.clientId }
+    if value.isEmpty {
+      let generated = UUID().uuidString.lowercased()
+      try? TiebaKvStore.shared.set(key: "@tiebalite:client_id", value: generated)
+      value = generated
+    }
     cachedClientId = value
     return value
   }

@@ -46,14 +46,22 @@ final class TiebaLoginViewController: UIViewController, TiebaNativeScreen {
     return item
   }()
   private lazy var helpItem: UIBarButtonItem = {
+    let menu = UIMenu(children: [
+      UIAction(title: "手动输入 BDUSS / Cookie", image: UIImage(systemName: "key.fill")) { [weak self] _ in
+        self?.handleManualCookieLogin()
+      },
+      UIAction(title: "清空网页缓存并重试", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
+        self?.handleRetry()
+      },
+      UIAction(title: "登录帮助", image: UIImage(systemName: "questionmark.circle")) { [weak self] _ in
+        self?.handleHelp()
+      },
+    ])
     let item = UIBarButtonItem(
-      image: UIImage(systemName: "questionmark.circle"),
-      style: .plain,
-      target: nil,
-      action: nil
+      image: UIImage(systemName: "ellipsis.circle"),
+      menu: menu
     )
-    item.accessibilityLabel = "登录帮助"
-    item.primaryAction = UIAction { [weak self] _ in self?.handleHelp() }
+    item.accessibilityLabel = "更多登录选项"
     return item
   }()
 
@@ -70,6 +78,8 @@ final class TiebaLoginViewController: UIViewController, TiebaNativeScreen {
     }
   }
   private var loginProcessed = false
+  private var hasVisitedPassport = false
+  private var didFinishRedirectLoad = false
   private var didPerformInitialLoad = false
   private var timeoutTask: Task<Void, Never>?
   /// 提取阶段任务（等 Cookie + 激活）：页面关闭时取消，避免挂起等待泄漏。
@@ -86,6 +96,9 @@ final class TiebaLoginViewController: UIViewController, TiebaNativeScreen {
     configuration.allowsInlineMediaPlayback = false
     configuration.mediaTypesRequiringUserActionForPlayback = .all
     configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+    // iPadOS 上 defaultWebpagePreferences.preferredContentMode 默认为 .recommended（即桌面模式），
+    // 会导致百度通行证/贴吧重定向和 Cookie 域行为偏离移动端；必须显式锁定 .mobile。
+    configuration.defaultWebpagePreferences.preferredContentMode = .mobile
     webView = WKWebView(frame: .zero, configuration: configuration)
     super.init(nibName: nil, bundle: nil)
   }
@@ -134,11 +147,40 @@ final class TiebaLoginViewController: UIViewController, TiebaNativeScreen {
     super.viewDidAppear(animated)
     guard !didPerformInitialLoad else { return }
     didPerformInitialLoad = true
-    // 先发起加载：Cookie 同步原来是 await 在 load 之前，且逐条等 setCookie 的
-    // 完成回调 —— 任何一条 cookie 的回调不来，页面就永远不开始加载（真机现象：
-    // 一直停在"正在加载登录页面"转圈）。改为不等待、并行写入。
-    webView.load(URLRequest(url: Self.loginURL))
-    Self.syncSharedCookiesToWebKit(webView: webView)
+    loadFreshLoginPage()
+  }
+
+  /// 先清理 WebKit 中旧的百度登录 Cookie，再加载通行证页：
+  /// 避免重新登录/换号时 WebKit 带着过期 BDUSS/STOKEN 直接被重定向回贴吧并提取到失效凭据。
+  private func loadFreshLoginPage() {
+    hasVisitedPassport = false
+    didFinishRedirectLoad = false
+    Task { @MainActor [weak self] in
+      await Self.clearStaleAuthCookiesWithTimeout()
+      guard let self else { return }
+      var request = URLRequest(url: Self.loginURL)
+      request.cachePolicy = .reloadIgnoringLocalCacheData
+      self.webView.load(request)
+    }
+  }
+
+  private static func clearStaleAuthCookiesWithTimeout() async {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      var resumed = false
+      let finish: @MainActor () -> Void = {
+        guard !resumed else { return }
+        resumed = true
+        continuation.resume()
+      }
+      Task { @MainActor in
+        await TiebaCookieStore.clearBaiduAuthCookiesInWebKit()
+        finish()
+      }
+      Task { @MainActor in
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        finish()
+      }
+    }
   }
 
   /// 页面被关闭（收起转场结束）：提取任务与超时安全网一起停——否则等待/失败提示
@@ -267,20 +309,43 @@ final class TiebaLoginViewController: UIViewController, TiebaNativeScreen {
   // MARK: - 登录检测
 
   private func isLoginRedirect(_ url: String) -> Bool {
-    url.hasPrefix("https://tieba.baidu.com/index/tbwise/")
+    if url.hasPrefix("https://tieba.baidu.com/index/tbwise/")
       || url.hasPrefix("https://tiebac.baidu.com/index/tbwise/")
+    {
+      return true
+    }
+    // iPadOS 或百度改版时通行证登录后可能直接跳回 tieba.baidu.com 首页或其他子路径；
+    // 只要已进入过通行证页，跳回贴吧主域（排除验证码页）同样视为登录完成回调。
+    guard hasVisitedPassport,
+      let components = URLComponents(string: url),
+      let host = components.host?.lowercased(),
+      host == "tieba.baidu.com" || host == "tiebac.baidu.com"
+    else {
+      return false
+    }
+    let path = components.path.lowercased()
+    return !path.contains("captcha") && !path.contains("vcode") && !path.contains("passport")
   }
 
-  private func handleNavigation(_ rawURL: String) {
+  private func handleNavigation(_ rawURL: String, didFinish: Bool = false) {
     let url = rawURL
-    if !loginProcessed, isLoginRedirect(url) {
-      loginProcessed = true
-      // 提取阶段重启 60s 安全网（不再在进入提取时取消：等 Cookie 必须可被兜住）。
-      startTimeout()
-      phase = .extracting
-      TiebaSceneHaptics.fire("press")
-      cancelLoginTask()
-      loginTask = Task { @MainActor in await processLogin() }
+    if url.contains("passport.baidu.com") || url.contains("wappass.baidu.com") {
+      hasVisitedPassport = true
+    }
+    if isLoginRedirect(url) {
+      if didFinish {
+        didFinishRedirectLoad = true
+        resumeCookieWaiters()
+      }
+      if !loginProcessed {
+        loginProcessed = true
+        // 提取阶段重启 60s 安全网（不再在进入提取时取消：等 Cookie 必须可被兜住）。
+        startTimeout()
+        phase = .extracting
+        TiebaSceneHaptics.fire("press")
+        cancelLoginTask()
+        loginTask = Task { @MainActor in await processLogin() }
+      }
     } else if phase == .loading,
       url.contains("passport.baidu.com") || url.contains("wappass.baidu.com") {
       // 进入用户填表相位：applyPhase 停掉 .loading 那次计时且不再开新表（走查 D14-1）。
@@ -288,8 +353,9 @@ final class TiebaLoginViewController: UIViewController, TiebaNativeScreen {
     }
   }
 
-  /// 用 WKHTTPCookieStoreObserver（cookiesDidChange）驱动"BDUSS+STOKEN 齐备"
-  /// 判定：两者异步下发，每来一次变更就重读一遍；60s 超时是安全网。
+  /// 用 WKHTTPCookieStoreObserver + 定时兜底轮询等待「新 BDUSS + 贴吧域 STOKEN」齐备：
+  /// 1) 避免在 decidePolicyFor（tieba.baidu.com 响应尚未到达前）抢先拿到泛域 .baidu.com 的旧 STOKEN；
+  /// 2) 兼容 iPadOS WebKit ITP 下偶发只写 BDUSS_BFESS 或 cookiesDidChange 漏通知的情况。
   private func processLogin() async {
     let store = webView.configuration.websiteDataStore.httpCookieStore
     let observer = TiebaLoginCookieObserver { [weak self] in
@@ -297,43 +363,68 @@ final class TiebaLoginViewController: UIViewController, TiebaNativeScreen {
     }
     cookieObserver = observer
     store.add(observer)
+    let pollTask = Task { @MainActor [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        self?.resumeCookieWaiters()
+      }
+    }
     defer {
+      pollTask.cancel()
       store.remove(observer)
-      // 只清自己那一个：重试时新任务可能已挂上新观察者，不能误清（观察者不被
-      // store 持有，被误清即被释放 → 后续变更再也唤不醒等待）。
       if cookieObserver === observer { cookieObserver = nil }
       resumeCookieWaiters()
     }
 
-    var cookies = await Self.nativeCookies()
-    while !Task.isCancelled, cookies["BDUSS"] == nil || cookies["STOKEN"] == nil {
-      // 检查与挂起同在主 actor 同步段：变更落在两者之间也会被下一次重读看到。
+    var extracted = await Self.extractLoginCookies()
+    var redirectFinishedAt: Date?
+    while !Task.isCancelled {
+      if didFinishRedirectLoad, redirectFinishedAt == nil {
+        redirectFinishedAt = Date()
+      }
+      let hasBduss = !extracted.bduss.isEmpty
+      let hasTiebaStoken = !extracted.tiebaStoken.isEmpty
+      let hasAnyStoken = !extracted.stoken.isEmpty
+      let waitedLongEnoughAfterFinish = redirectFinishedAt.map { Date().timeIntervalSince($0) >= 2.5 } ?? false
+
+      if hasBduss && (hasTiebaStoken || (hasAnyStoken && waitedLongEnoughAfterFinish)) {
+        break
+      }
       await waitForCookieChange()
-      cookies = await Self.nativeCookies()
+      extracted = await Self.extractLoginCookies()
     }
     guard !Task.isCancelled else { return }
-    let bduss = cookies["BDUSS"] ?? ""
-    let stoken = cookies["STOKEN"] ?? ""
+    let bduss = extracted.bduss
+    let stoken = extracted.tiebaStoken.isEmpty ? extracted.stoken : extracted.tiebaStoken
     guard !bduss.isEmpty else {
-      fail("无法读取登录凭据（BDUSS）。\n\n请在开发构建中登录，或确认系统 Cookie 已写入。")
+      fail("无法读取登录凭据（BDUSS）。\n\n请点击右上角「清空网页缓存并重试」，或尝试「手动输入 BDUSS / Cookie」。")
       return
     }
     guard !stoken.isEmpty else {
-      fail("登录凭据不完整（已取得 BDUSS，STOKEN 未下发）。\n\n请重新登录一次；若仍复现，把 [login] 开头的日志发给开发者。")
+      fail("登录凭据不完整（已取得 BDUSS，STOKEN 未下发）。\n\n请点击右上角「清空网页缓存并重试」，或尝试「手动输入 BDUSS / Cookie」。")
       return
     }
     guard !Task.isCancelled else { return }
+    await completeLogin(bduss: bduss, stoken: stoken, cookies: extracted.allCookies)
+  }
+
+  private func completeLogin(bduss: String, stoken: String, cookies: [String: String]) async {
     do {
       var account = try await TiebaSession.fetchLoginAccount(bduss: bduss)
       account.sToken = stoken
-      account.cookie = cookies.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
-      account.zid = cookies["BAIDUZID"] ?? cookies["ZID"] ?? ""
+      var normalizedCookies = cookies
+      normalizedCookies["BDUSS"] = bduss
+      if !stoken.isEmpty { normalizedCookies["STOKEN"] = stoken }
+      account.cookie = normalizedCookies.sorted { $0.key < $1.key }
+        .map { "\($0.key)=\($0.value)" }
+        .joined(separator: "; ")
+      account.zid = normalizedCookies["BAIDUZID"] ?? normalizedCookies["ZID"] ?? ""
+      if account.tbs.isEmpty {
+        account.tbs = (try? await TiebaSession.fetchWebTbs(bduss: bduss, stoken: stoken)) ?? ""
+      }
       let activated = try await TiebaSession.activate(account)
       TiebaSceneHaptics.fire("action-success")
       phase = .success
-      // 资料刷新（nameShow/头像）落地即收尾：成功覆盖层保持到真回调返回，
-      // 返回上一屏时账号资料已就绪（原"成功后 1.5s 定时器"的语义等价）。
-      // 刷新失败不阻断关闭（与旧行为一致）。
       _ = await TiebaSession.refreshProfile(uid: activated.uid)
       guard !Task.isCancelled else { return }
       handleClose()
@@ -342,7 +433,7 @@ final class TiebaLoginViewController: UIViewController, TiebaNativeScreen {
     }
   }
 
-  /// 等下一次 CookieStore 变更（唤醒只来自 cookiesDidChange 或 cancelLoginTask）。
+  /// 等下一次 CookieStore 变更（唤醒只来自 cookiesDidChange / 轮询 / cancelLoginTask）。
   private func waitForCookieChange() async {
     await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
       cookieWaiters.append(continuation)
@@ -368,35 +459,113 @@ final class TiebaLoginViewController: UIViewController, TiebaNativeScreen {
     loginProcessed = false
   }
 
-  /// Foundation + WK 两存储合并（同名时 WK 覆盖，与 JS getNativeCookies 一致）。
-  private static func nativeCookies() async -> [String: String] {
-    var merged: [String: String] = [:]
-    for webKit in [false, true] {
-      let raw = await TiebaCookieStore.get(urlString: "https://tieba.baidu.com", webKit: webKit)
-      for (name, value) in raw { merged[name.uppercased()] = value }
-    }
-    return merged
+  private struct ExtractedCookies {
+    var bduss = ""
+    var stoken = ""
+    var tiebaStoken = ""
+    var allCookies: [String: String] = [:]
   }
 
-  /// 共享 Cookie → WebKit（同名时 WK 覆盖，与 JS getNativeCookies 一致）。
-  /// **不等待完成**：这条链路只影响通行证页看到的登录态，一条坏 cookie 不该让整页
-  /// 卡在加载中。
-  private static func syncSharedCookiesToWebKit(webView: WKWebView) {
-    let store = webView.configuration.websiteDataStore.httpCookieStore
-    for cookie in HTTPCookieStorage.shared.cookies ?? [] {
-      store.setCookie(cookie, completionHandler: nil)
+  /// 优先从 WebKit 提取最新未过期 Cookie，精确区分 `tieba.baidu.com` 专属 `STOKEN`
+  /// 与 `.baidu.com` 泛域 `STOKEN`，并支持 `BDUSS_BFESS` 回退。
+  private static func extractLoginCookies() async -> ExtractedCookies {
+    let wkList = await TiebaCookieStore.getWebKitCookies(matchingHost: "tieba.baidu.com")
+    var result = ExtractedCookies()
+    var merged: [String: String] = [:]
+    for entry in wkList {
+      let key = entry.name.uppercased()
+      let val = sanitizeCookieValue(entry.value)
+      guard !val.isEmpty else { continue }
+      merged[key] = val
+      if key == "BDUSS" {
+        result.bduss = val
+      } else if key == "BDUSS_BFESS", result.bduss.isEmpty {
+        result.bduss = val
+      } else if key == "STOKEN" {
+        result.stoken = val
+        if entry.domain == "tieba.baidu.com" || entry.domain == "tiebac.baidu.com" {
+          result.tiebaStoken = val
+        }
+      }
     }
+    // 若 WebKit 尚未同步完毕，补充读取 Foundation 存储（不覆盖 WebKit 已有值）。
+    let foundationRaw = await TiebaCookieStore.get(urlString: "https://tieba.baidu.com", webKit: false)
+    for (name, value) in foundationRaw {
+      let key = name.uppercased()
+      let val = sanitizeCookieValue(value)
+      guard !val.isEmpty else { continue }
+      if merged[key] == nil { merged[key] = val }
+      if key == "BDUSS", result.bduss.isEmpty { result.bduss = val }
+      if key == "BDUSS_BFESS", result.bduss.isEmpty { result.bduss = val }
+      if key == "STOKEN", result.stoken.isEmpty { result.stoken = val }
+    }
+    result.allCookies = merged
+    return result
+  }
+
+  private static func sanitizeCookieValue(_ raw: String) -> String {
+    var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if value.count >= 2, value.hasPrefix("\""), value.hasSuffix("\"") {
+      value = String(value.dropFirst().dropLast())
+    }
+    return value
   }
 
   // MARK: - 动作
 
   private func handleRetry() {
+    cancelLoginTask()
     loginProcessed = false
     phase = .loading
     startTimeout()
-    // 首载失败（离线进页等连接级失败）时 WKWebView 没有已提交导航，reload() 什么都不做、
-    // 也不发导航回调——页面停在加载遮罩直到超时。登录页单一用途，显式重载同一 URL。
-    webView.load(URLRequest(url: Self.loginURL))
+    loadFreshLoginPage()
+  }
+
+  private func handleManualCookieLogin() {
+    let alert = UIAlertController(
+      title: "手动导入 BDUSS / Cookie",
+      message: "可直接粘贴 BDUSS 值，或包含 BDUSS=...; STOKEN=... 的完整 Cookie 串。",
+      preferredStyle: .alert
+    )
+    alert.addTextField { field in
+      field.placeholder = "粘贴 BDUSS 或完整 Cookie"
+      field.autocorrectionType = .no
+      field.autocapitalizationType = .none
+      field.clearButtonMode = .whileEditing
+    }
+    alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+    alert.addAction(UIAlertAction(title: "登录", style: .default) { [weak self] _ in
+      guard let self, let raw = alert.textFields?.first?.text else { return }
+      self.submitManualCookie(raw)
+    })
+    present(alert, animated: true)
+  }
+
+  private func submitManualCookie(_ rawInput: String) {
+    let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    var parsed: [String: String] = [:]
+    if trimmed.contains("=") {
+      for part in trimmed.split(separator: ";") {
+        guard let eq = part.firstIndex(of: "=") else { continue }
+        let key = part[..<eq].trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let val = Self.sanitizeCookieValue(String(part[part.index(after: eq)...]))
+        if !key.isEmpty, !val.isEmpty { parsed[key] = val }
+      }
+    }
+    let bduss = parsed["BDUSS"] ?? parsed["BDUSS_BFESS"] ?? Self.sanitizeCookieValue(trimmed)
+    let stoken = parsed["STOKEN"] ?? ""
+    guard !bduss.isEmpty else {
+      fail("未识别到有效的 BDUSS，请检查输入后重试。")
+      return
+    }
+    cancelLoginTask()
+    loginProcessed = true
+    phase = .extracting
+    startTimeout()
+    loginTask = Task { @MainActor [weak self] in
+      await self?.completeLogin(bduss: bduss, stoken: stoken, cookies: parsed)
+    }
   }
 
   private func handleClose() {
@@ -435,24 +604,27 @@ extension TiebaLoginViewController: WKNavigationDelegate {
   func webView(
     _ webView: WKWebView,
     decidePolicyFor navigationAction: WKNavigationAction,
-    decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+    preferences: WKWebpagePreferences,
+    decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
   ) {
+    // iPadOS 强制每次导航保持移动端模式，防止通行证跳转切回桌面版。
+    preferences.preferredContentMode = .mobile
     let request = navigationAction.request
     guard request.url == request.mainDocumentURL else {
-      decisionHandler(.allow)  // 子资源一律放行
+      decisionHandler(.allow, preferences)  // 子资源一律放行
       return
     }
     let url = request.url?.absoluteString ?? ""
     // 旧页 onShouldStartLoadWithRequest=false：不可信顶层导航直接拦下（不外开）。
     guard Self.isTrustedLoginURL(url) else {
-      decisionHandler(.cancel)
+      decisionHandler(.cancel, preferences)
       return
     }
     if let targetFrame = navigationAction.targetFrame, !targetFrame.isMainFrame {
-      decisionHandler(.allow)
+      decisionHandler(.allow, preferences)
       return
     }
-    decisionHandler(.allow)
+    decisionHandler(.allow, preferences)
     handleNavigation(url)
   }
 
@@ -461,7 +633,7 @@ extension TiebaLoginViewController: WKNavigationDelegate {
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-    handleNavigation(webView.url?.absoluteString ?? "")
+    handleNavigation(webView.url?.absoluteString ?? "", didFinish: true)
     if phase == .loading { phase = .idle }
   }
 

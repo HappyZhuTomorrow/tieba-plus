@@ -118,18 +118,45 @@ final class TiebaBackgroundSnapshot: Sendable {
   }
 
   func load() {
-    guard let stored = readKeychain(), let json = Self.decodePayload(stored) else { return }
-    guard let object = try? JSONSerialization.jsonObject(with: json) as? [String: Any] else { return }
     var next = State()
-    next.bduss = string(object["bduss"])
-    next.stoken = string(object["stoken"])
-    next.cookie = string(object["cookie"])
-    next.uid = string(object["uid"])
-    next.tbs = string(object["tbs"])
-    next.zid = string(object["zid"])
-    next.clientId = string(object["clientId"])
-    next.forumIds = object["forumIds"] as? [String] ?? []
-    next.forumNames = object["forumNames"] as? [String] ?? []
+    if let stored = readKeychain(),
+      let json = Self.decodePayload(stored),
+      let object = try? JSONSerialization.jsonObject(with: json) as? [String: Any]
+    {
+      next.bduss = string(object["bduss"])
+      next.stoken = string(object["stoken"])
+      next.cookie = string(object["cookie"])
+      next.uid = string(object["uid"])
+      next.tbs = string(object["tbs"])
+      next.zid = string(object["zid"])
+      next.clientId = string(object["clientId"])
+      next.forumIds = object["forumIds"] as? [String] ?? []
+      next.forumNames = object["forumNames"] as? [String] ?? []
+    }
+    // 兜底恢复：若快照条目缺失或缺少 BDUSS/STOKEN，回落到 TiebaKeychain 的 active 凭据
+    // （避免侧载/冷启动快照写盘异常后静默丢登录态）。
+    let activeBduss = TiebaKeychain.get(key: "tiebalite.active.bduss") ?? ""
+    if next.bduss.isEmpty, !activeBduss.isEmpty {
+      next.bduss = activeBduss
+    }
+    if next.stoken.isEmpty, let activeStoken = TiebaKeychain.get(key: "tiebalite.active.stoken"), !activeStoken.isEmpty {
+      next.stoken = activeStoken
+    }
+    if next.cookie.isEmpty, let activeCookie = TiebaKeychain.get(key: "tiebalite.active.cookie"), !activeCookie.isEmpty {
+      next.cookie = activeCookie
+    }
+    if next.tbs.isEmpty, let activeTbs = TiebaKeychain.get(key: "tiebalite.active.tbs"), !activeTbs.isEmpty {
+      next.tbs = activeTbs
+    }
+    if next.zid.isEmpty, let activeZid = TiebaKeychain.get(key: "tiebalite.active.zid"), !activeZid.isEmpty {
+      next.zid = activeZid
+    }
+    if next.uid.isEmpty, let storedUid = TiebaKvStore.shared.get(key: "@tiebalite:active_id"), !storedUid.isEmpty {
+      next.uid = storedUid
+    }
+    if next.clientId.isEmpty, let storedClientId = TiebaKvStore.shared.get(key: "@tiebalite:client_id"), !storedClientId.isEmpty {
+      next.clientId = storedClientId
+    }
     state.withLock { $0 = next }
   }
 

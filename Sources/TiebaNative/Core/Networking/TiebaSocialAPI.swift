@@ -293,6 +293,8 @@ enum TiebaSocialAPI {
     let userAgent =
       "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/135.0.0.0 Mobile Safari/537.36 tieba/\(version)"
     var cookieParts: [String] = []
+    if !snapshot.bduss.isEmpty { cookieParts.append("BDUSS=\(snapshot.bduss)") }
+    if !snapshot.stoken.isEmpty { cookieParts.append("STOKEN=\(snapshot.stoken)") }
     if !validZid.isEmpty { cookieParts.append("BAIDUZID=\(validZid)") }
     cookieParts.append("ka=open")
     cookieParts.append("CUID=\(cuid)")

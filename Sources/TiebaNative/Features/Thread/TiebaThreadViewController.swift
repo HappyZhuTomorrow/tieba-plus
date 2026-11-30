@@ -809,7 +809,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
         }
         republishRow(postId: post.id)
         TiebaSceneHaptics.fire("action-fail")
-        pill.showResult(success: false, text: "点赞失败，请稍后重试")
+        pill.showResult(success: false, text: Self.agreeErrorText(error))
       }
     }
   }
@@ -842,7 +842,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
         }
         applyAgreeState(!next, toMainPostId: post.id)
         TiebaSceneHaptics.fire("action-fail")
-        pill.showResult(success: false, text: "点赞失败，请稍后重试")
+        pill.showResult(success: false, text: Self.agreeErrorText(error))
       }
     }
   }
@@ -943,9 +943,17 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
         self.thread = rollback
         syncFloatingBar()
         TiebaSceneHaptics.fire("action-fail")
-        pill.showResult(success: false, text: "点赞失败，请稍后重试")
+        pill.showResult(success: false, text: Self.agreeErrorText(error))
       }
     }
+  }
+
+  private static func agreeErrorText(_ error: Error) -> String {
+    let detail = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+    if detail.contains("未登录") || detail.contains("登录失败") {
+      return "登录已失效，请重新登录"
+    }
+    return "点赞失败，请稍后重试"
   }
 
   /// 按 id 取当前楼：主贴钉在 mainPost、回复在 posts。

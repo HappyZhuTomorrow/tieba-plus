@@ -75,6 +75,17 @@ final class TiebaHotListViewController: UIViewController, TiebaTabReselectable {
     reload()
   }
 
+  private var lastLaidOutWidth: CGFloat = 0
+
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    let width = view.bounds.width
+    if width > 0, abs(width - lastLaidOutWidth) > 0.5 {
+      lastLaidOutWidth = width
+      collectionView.collectionViewLayout.invalidateLayout()
+    }
+  }
+
   override func viewSafeAreaInsetsDidChange() {
     super.viewSafeAreaInsetsDidChange()
     collectionView.contentInset.top = TiebaExploreSurface.pageTopInset

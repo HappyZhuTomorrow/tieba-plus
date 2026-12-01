@@ -7,25 +7,31 @@ extension TiebaFeedRowView {
 
   func applyIfConfigured() {
     guard !applying, !pageKey.isEmpty, rowIndex >= 0 else { return }
-    loadModel(pageKey: pageKey, index: rowIndex)
+    loadModel(pageKey: pageKey, index: rowIndex, preloaded: nil)
   }
 
-  func loadModel(pageKey: String, index: Int) {
+  func loadModel(pageKey: String, index: Int, preloaded: TiebaFeedRowModel? = nil) {
     // 先取旧身份再复位：同一行重配（点赞/展开/主题重刷）必须保留在途图片与
     // 图片带位置，只有换行才整体复位（resetContent 会清掉 configuredIdentity，
     // 放在复位后比较会恒不相等 → 图片每次计数变化都取消重发）。
     var sameRow = configuredIdentity != nil && configuredIdentity == identityKey
-    guard let fetched = TiebaRowMetrics.shared.feedRow(pageKey: pageKey, index: index) else {
+    let resolved = preloaded ?? TiebaRowMetrics.shared.feedRow(pageKey: pageKey, index: index)
+    guard let fetched = resolved else {
       // 页还没测完（或宽度刚变被清掉）：保持空白；列表拿到高度后会重新 apply。
       resetContent()
       model = nil
+      placedToken = nil
       accessibilityLabel = nil
       setNeedsLayout()
       return
     }
-    // 行宽变了（旋转/分屏）→ 图片下采样目标也变：按换行复位，重发图片。
-    if sameRow, model?.containerWidth != fetched.containerWidth {
+    // 行宽变了（旋转/分屏/单双列切换）→ 图片下采样目标、行内折行与文字位图全变：按换行复位重绘。
+    // 同时立刻清空旧宽度的 textCanvas 位图：避免分栏动画期间（isRowAnimating == true）画布保留
+    // 旧宽度的拉伸位图或走异步延迟烘焙。
+    if let oldWidth = model?.containerWidth, abs(oldWidth - fetched.containerWidth) > 0.5 {
       sameRow = false
+      placedToken = nil
+      textCanvas.clear()
     }
     if sameRow {
       // 行字典逐字未变的行复用同一模型实例：没有任何内容需要重配（点赞/展开只
@@ -34,6 +40,7 @@ extension TiebaFeedRowView {
       resetBlockVisibility()
     } else {
       resetContent()
+      placedToken = nil
     }
     model = fetched
     configure(with: fetched)

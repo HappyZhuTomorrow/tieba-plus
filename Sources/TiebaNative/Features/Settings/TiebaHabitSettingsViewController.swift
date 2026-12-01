@@ -25,7 +25,8 @@ final class TiebaHabitSettingsViewController: TiebaFormPageController {
 
   /// 本页展示的全部偏好键（行 id 与键逐字同名；在屏时被别处改写要即时回推）。
   private static let preferenceKeys = [
-    "homePageShowHistoryForum", "forumListSingle", "startTab", "incognitoMode",
+    "homePageShowHistoryForum", "forumListSingle", "startTab", "wideScreenSplitEnabled",
+    "incognitoMode",
     "useBuiltInBrowser",
     "navBarDoubleTapToTop", "tabBarMinimizeEnabled", "defaultSortType", "defaultPostSort",
     "hideMedia",
@@ -58,6 +59,7 @@ final class TiebaHabitSettingsViewController: TiebaFormPageController {
   private func refreshDisplayedValues() {
     setFlag("homePageShowHistoryForum", default: true)
     setFlag("forumListSingle", default: true)
+    setFlag("wideScreenSplitEnabled", default: true)
     setFlag("incognitoMode", default: false)
     setFlag("useBuiltInBrowser", default: true)
     setFlag("navBarDoubleTapToTop", default: true)
@@ -157,6 +159,9 @@ final class TiebaHabitSettingsViewController: TiebaFormPageController {
       TiebaFormSection(
         title: "浏览",
         rows: [
+          toggle(
+            "wideScreenSplitEnabled", "大屏自动双列分栏", "rectangle.split.2x1", default: true,
+            subtitle: "开启后在 iPad / iPhone Duo 展开态点开动态或贴吧帖子自动左右分栏（新版）；关闭则点击后保持单列全屏打开（旧版），也可在动态/贴吧顶栏一键切换"),
           toggle("incognitoMode", "无痕模式", "theatermasks.fill", default: false),
           toggle("useBuiltInBrowser", "使用内置浏览器", "safari.fill", default: true),
           toggle("navBarDoubleTapToTop", "双击顶栏回顶", "arrow.up.circle", default: true),

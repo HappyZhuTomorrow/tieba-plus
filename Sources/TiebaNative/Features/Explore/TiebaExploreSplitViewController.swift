@@ -9,6 +9,7 @@
 import UIKit
 
 final class TiebaExploreSplitViewController: UIViewController, TiebaTabReselectable, TiebaNativeScreen {
+  static let splitPreferenceKey = "wideScreenSplitEnabled"
   private static let splitMinWidth: CGFloat = 660
   /// 右侧顶部玻璃工具条占用的额外安全区高度（与左侧「动态 + 分段」顶栏齐平）。
   private static let detailHeaderHeight: CGFloat = 46
@@ -19,11 +20,15 @@ final class TiebaExploreSplitViewController: UIViewController, TiebaTabReselecta
   private var activeForumName: String = ""
   private var activeForumId: String = ""
   private var isDetailExpanded = false
+  /// 宽屏布局模式偏好：true = 自动双列分栏（新版）；false = 点击保持单列全屏推入（旧版）。
+  private var isSplitModeEnabled = TiebaPreferences.bool(splitPreferenceKey, default: true)
+  private nonisolated(unsafe) var prefToken: NSObjectProtocol?
 
   private let leftContainer = UIView()
   private let dividerView = UIView()
   private let detailContainer = UIView()
   private let detailContentHost = UIView()
+  private let pill = TiebaPhotoBrowserPillView()
 
   // 右侧顶部液态玻璃栏（因动态为 Tab 根屏无 UINavigationBar；空白区穿透触摸不挡正文滑动）
   private final class PassthroughHeaderView: UIView {
@@ -46,6 +51,10 @@ final class TiebaExploreSplitViewController: UIViewController, TiebaTabReselecta
 
   private var hasDetail: Bool { detailVC != nil }
 
+  deinit {
+    if let prefToken { NotificationCenter.default.removeObserver(prefToken) }
+  }
+
   // MARK: - 生命周期
 
   override func viewDidLoad() {
@@ -54,6 +63,13 @@ final class TiebaExploreSplitViewController: UIViewController, TiebaTabReselecta
 
     exploreVC.onOpenThread = { [weak self] threadId, postId, forumName, forumId in
       self?.openDetailThread(id: threadId, postId: postId, forumName: forumName, forumId: forumId) ?? false
+    }
+    exploreVC.onToggleSplitMode = { [weak self] in
+      self?.toggleSplitModePreference()
+    }
+
+    prefToken = TiebaPreferenceChange.observe(key: Self.splitPreferenceKey) { [weak self] in
+      MainActor.assumeIsolated { self?.syncSplitModePreference() }
     }
 
     leftContainer.clipsToBounds = true
@@ -67,6 +83,15 @@ final class TiebaExploreSplitViewController: UIViewController, TiebaTabReselecta
     view.addSubview(detailContainer)
     view.addSubview(dividerView)
 
+    pill.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(pill)
+    NSLayoutConstraint.activate([
+      pill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+      pill.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
+      pill.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, multiplier: 0.82),
+      pill.widthAnchor.constraint(lessThanOrEqualToConstant: TiebaLayout.floatingMaxWidth),
+    ])
+
     detailContentHost.translatesAutoresizingMaskIntoConstraints = false
     detailContainer.addSubview(detailContentHost)
     NSLayoutConstraint.activate([
@@ -78,6 +103,7 @@ final class TiebaExploreSplitViewController: UIViewController, TiebaTabReselecta
 
     buildDetailHeaderBar()
     embed(exploreVC, in: leftContainer)
+    syncSplitToggleButton()
 
     traitRegistration = registerForTraitChanges([
       UITraitHorizontalSizeClass.self,
@@ -91,6 +117,7 @@ final class TiebaExploreSplitViewController: UIViewController, TiebaTabReselecta
     super.viewDidLayoutSubviews()
     layoutPanes()
     updateExpandButtonState()
+    syncSplitToggleButton()
   }
 
   // MARK: - TiebaTabReselectable / TiebaNativeScreen
@@ -111,6 +138,42 @@ final class TiebaExploreSplitViewController: UIViewController, TiebaTabReselecta
     view.backgroundColor = TiebaListAppearance.pageBackground
     dividerView.backgroundColor = .separator
     applyHeaderPalette()
+    exploreVC.screenThemeDidChange()
+  }
+
+  private func toggleSplitModePreference() {
+    TiebaSceneHaptics.fire("toggle")
+    let next = !isSplitModeEnabled
+    isSplitModeEnabled = next
+    _ = TiebaPreferences.set(Self.splitPreferenceKey, bool: next)
+    if !next, hasDetail {
+      closeDetail(animated: true)
+    }
+    syncSplitToggleButton()
+    view.bringSubviewToFront(pill)
+    pill.showResult(
+      success: true,
+      text: next ? "已切换：自动双列（新版）" : "已切换：点击单列（旧版）"
+    )
+  }
+
+  private func syncSplitModePreference() {
+    let latest = TiebaPreferences.bool(Self.splitPreferenceKey, default: true)
+    guard latest != isSplitModeEnabled else { return }
+    isSplitModeEnabled = latest
+    if !latest, hasDetail {
+      closeDetail(animated: true)
+    }
+    syncSplitToggleButton()
+  }
+
+  private func syncSplitToggleButton() {
+    let showSplitActive = hasDetail && canShowSplit && !isDetailExpanded
+    exploreVC.setSplitTogglePresentation(
+      visible: canShowSplit,
+      splitEnabled: isSplitModeEnabled,
+      compact: showSplitActive
+    )
   }
 
   // MARK: - 右侧顶部玻璃工具条
@@ -310,7 +373,7 @@ final class TiebaExploreSplitViewController: UIViewController, TiebaTabReselecta
     forumName: String?,
     forumId: String?
   ) -> Bool {
-    guard canShowSplit else { return false }
+    guard canShowSplit, isSplitModeEnabled else { return false }
     let key = "\(id)|\(postId ?? "")"
     if activeThreadKey == key, let existing = detailVC {
       existing.scrollToTop(animated: true)
@@ -339,6 +402,7 @@ final class TiebaExploreSplitViewController: UIViewController, TiebaTabReselecta
     isDetailExpanded = false
     updateForumChip(name: forumName, forumId: forumId)
     updateExpandButtonState()
+    syncSplitToggleButton()
 
     if wasEmpty {
       embed(next, in: detailContentHost)
@@ -374,7 +438,11 @@ final class TiebaExploreSplitViewController: UIViewController, TiebaTabReselecta
           usingSpringWithDamping: 0.92,
           initialSpringVelocity: 0,
           options: [.allowUserInteraction, .beginFromCurrentState],
-          animations: apply
+          animations: apply,
+          completion: { _ in
+            self.leftContainer.setNeedsLayout()
+            self.leftContainer.layoutIfNeeded()
+          }
         )
       }
     } else {
@@ -401,6 +469,7 @@ final class TiebaExploreSplitViewController: UIViewController, TiebaTabReselecta
     TiebaSceneHaptics.fire("toggle")
     isDetailExpanded.toggle()
     updateExpandButtonState()
+    syncSplitToggleButton()
 
     let apply = {
       self.layoutPanes()
@@ -416,7 +485,13 @@ final class TiebaExploreSplitViewController: UIViewController, TiebaTabReselecta
         usingSpringWithDamping: 0.92,
         initialSpringVelocity: 0,
         options: [.allowUserInteraction, .beginFromCurrentState],
-        animations: apply
+        animations: apply,
+        completion: { _ in
+          self.leftContainer.setNeedsLayout()
+          self.leftContainer.layoutIfNeeded()
+          self.detailContainer.setNeedsLayout()
+          self.detailContainer.layoutIfNeeded()
+        }
       )
     }
   }
@@ -429,6 +504,7 @@ final class TiebaExploreSplitViewController: UIViewController, TiebaTabReselecta
     activeForumId = ""
     detailVC = nil
     isDetailExpanded = false
+    syncSplitToggleButton()
 
     let finish = {
       self.detach(current)

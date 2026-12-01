@@ -129,7 +129,7 @@ public final class TiebaRowPageDriver {
       return
     }
     guard let makeRows = lastMakeRows else { return }
-    publish(fresh: false, onLanded: lastOnLanded, makeRows: makeRows)
+    publish(fresh: false, forceReconfigure: true, onLanded: lastOnLanded, makeRows: makeRows)
   }
 
   /// 发布整页：fresh=true 表示"数据集合变了"。**但"追加下一页"不该换页键**——
@@ -147,6 +147,7 @@ public final class TiebaRowPageDriver {
   ///   尾随闭包写法 `driver.publish(fresh:) { … }`。
   public func publish<Row: TiebaRowPagePayload>(
     fresh: Bool,
+    forceReconfigure: Bool = false,
     onLanded: (@MainActor () -> Void)? = nil,
     makeRows: @escaping () -> [Row]
   ) {
@@ -194,7 +195,11 @@ public final class TiebaRowPageDriver {
       self.lastRows = box.entries
       // [采用] 把**内容身份**随页一起交给列表：diffable 据此按内容增量更新，
       // 不再需要"同页重推就把可见行全部重配"（见 TiebaKindListView.setPage）。
-      self.list.setPage(pageKey: key, identities: box.entries.map(\.identity))
+      self.list.setPage(
+        pageKey: key,
+        identities: box.entries.map(\.identity),
+        forceReconfigure: forceReconfigure
+      )
       onLanded?()
     }
   }

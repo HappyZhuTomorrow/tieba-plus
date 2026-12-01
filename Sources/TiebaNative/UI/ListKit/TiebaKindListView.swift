@@ -259,6 +259,9 @@ public final class TiebaKindListContentView: UIView {
   /// 上次让可见行按当前宽度重配时用的**行宽**（量化值）—— N2 的"宽度代次"。
   /// 行字典里没有容器宽度，换宽后整行指纹逐行不变，只能靠它把"宽度变了"和"内容没变"区分开。
   private var lastReconfiguredWidth: CGFloat = 0
+  /// 上一次 setPage 实际把在屏 cell 按新宽度重配落地的宽度（防止 layoutSubviews 早于后台测量
+  /// 先把 lastReconfiguredWidth 标成新宽，导致测量完成后 setPage 跳过重配、旧宽卡片卡死）。
+  private var lastLandedWidth: CGFloat = 0
 
   /// 只刷新某一行的工具栏（翻页时页码变了、行高没变）：走可见 cell，不重测也不重配整行；
   /// 不可见的行下次配置时会从已就地更新的模型里拿到新页码。
@@ -268,7 +271,11 @@ public final class TiebaKindListContentView: UIView {
     }
   }
 
-  public func setPage(pageKey: String, identities: [TiebaRowDiff.Entry.Identity] = []) {
+  public func setPage(
+    pageKey: String,
+    identities: [TiebaRowDiff.Entry.Identity] = [],
+    forceReconfigure: Bool = false
+  ) {
     let previousItemCount = itemCount
     let previousIdentities = currentIdentities
     self.currentIdentities = identities
@@ -283,12 +290,25 @@ public final class TiebaKindListContentView: UIView {
     } else if previousKey != pageKey {
       currentPage = nil
     }
+    let currentWidth = itemWidth
+    let hasStaleVisibleCell = currentWidth > 0 && collectionView.visibleCells.contains { cell in
+      guard let feedCell = cell as? TiebaKindListFeedCell,
+            let rendered = feedCell.renderedModelWidth
+      else { return false }
+      return abs(rendered - currentWidth) > 0.5
+    }
+    let needsWidthReconfigure = forceReconfigure
+      || (currentWidth > 0 && abs(lastLandedWidth - currentWidth) > 0.5)
+      || hasStaleVisibleCell
+    if !isSamePage || needsWidthReconfigure {
+      // 记住的行高是旧页或旧宽度的：换页/换宽必须清空，防止新宽行顶着旧宽高度。
+      rememberedHeights.removeAll(keepingCapacity: true)
+      frameHeightCache = nil
+    }
     if !isSamePage {
       // 在显页保活：换页即换绑，旧页立刻交还给 LRU。
       TiebaRowPagePins.shared.unpin(previousKey)
       syncPagePin()
-      // 记住的行高是"上一页的行"的：换页必须清，否则新页的第 i 行会顶着旧页第 i 行的高度。
-      rememberedHeights.removeAll(keepingCapacity: true)
     }
     reachEndGateDirty = true
     if !isSamePage {
@@ -303,6 +323,7 @@ public final class TiebaKindListContentView: UIView {
     // 纯追加时保留旧帧高前缀：滚动到底加载下一页不再重查前 N 行。
     let canReuseFrameHeightPrefix =
       isSamePage
+      && !needsWidthReconfigure
       && count > previousItemCount
       && identities.count == count
       && previousIdentities.count == previousItemCount
@@ -310,9 +331,9 @@ public final class TiebaKindListContentView: UIView {
     if !canReuseFrameHeightPrefix {
       frameHeightCache = nil
     }
-    // [采用] 内容身份下，diffable 自己就能算出"哪几行变了"（旧身份消失 + 新身份出现），
-    // 因此同页重推**不再需要 reconfigureSamePageItems() 把可见行全部重配**。
-    // 位置身份（identities 未传，帖子页等整页重发路径）时行为不变，仍走全量重配。
+    // [采用] 内容身份下，diffable 自己就能算出"哪几行变了"（旧身份消失 + 新身份出现）；
+    // 但当**容器宽度发生变化**（单列↔双列分栏切换 / 折叠展开 / 旋转）时，整行内容指纹未变、
+    // 唯有布局宽度变了，此时必须显式 reconfigureSamePageItems() 让在屏旧卡片立刻按新宽度重绘！
     let useContentIdentity = identities.count == count && count > 0
     if isSamePage, count == itemCount {
       if useContentIdentity {
@@ -322,13 +343,22 @@ public final class TiebaKindListContentView: UIView {
           TiebaKindItem(pageKey: pageKey, identity: identities[$0], index: $0)
         }, toSection: 0)
         dataSource.apply(samePageSnapshot, animatingDifferences: false)
+        if needsWidthReconfigure {
+          reconfigureSamePageItems()
+        }
       } else {
         reconfigureSamePageItems()
       }
-      refreshGeometry()
+      if needsWidthReconfigure {
+        applyGeometryInvalidation(rebuild: true)
+        collectionView.layoutIfNeeded()
+      } else {
+        refreshGeometry()
+      }
       flushPendingReveal()
-      // 本次发布已按当前宽度产出内容：记下这一版宽度，避免紧随其后的布局趟再重配一次。
-      lastReconfiguredWidth = itemWidth
+      // 本次发布已按当前宽度产出并重配：记下这一版宽度，避免紧随其后的布局趟再重配一次。
+      lastReconfiguredWidth = currentWidth
+      lastLandedWidth = currentWidth
       return
     }
     reachEndArmed = true
@@ -358,10 +388,15 @@ public final class TiebaKindListContentView: UIView {
       // 同页重推（切排序/切只看楼主/点赞/回填）：先让 diffable 走完增删，再把整页标成
       // 重配（内容才是权威，标识不作数），最后失效布局——行高由拉取式布局重取。
       dataSource.apply(snapshot, animatingDifferences: false)
-      if !useContentIdentity {
+      if !useContentIdentity || needsWidthReconfigure {
         reconfigureSamePageItems()
       }
-      refreshGeometry()
+      if needsWidthReconfigure {
+        applyGeometryInvalidation(rebuild: true)
+        collectionView.layoutIfNeeded()
+      } else {
+        refreshGeometry()
+      }
     } else {
       dataSource.applySnapshotUsingReloadData(snapshot)
       // 换页键 = 整页更换：apply 完只需失效，不再整只换布局对象。
@@ -370,7 +405,8 @@ public final class TiebaKindListContentView: UIView {
     setNeedsLayout()
     flushPendingReveal()
     // 同上：整页/同页重建都按当前宽度产出，记下这一版宽度。
-    lastReconfiguredWidth = itemWidth
+    lastReconfiguredWidth = currentWidth
+    lastLandedWidth = currentWidth
   }
 
   /// 按当前几何失效布局（**入队**：同一 runloop 内的多处失效合并成一次）。行高/行数
@@ -837,10 +873,38 @@ public final class TiebaKindListContentView: UIView {
       // [精简] 族内下标改从**自持页记录**取（subIndex(at:)）：共享存储的页记录被整页淘汰
       // 不再让这里退化成「取不到下标 → 空行 + 重推」。
       if let sub = self.subIndex(at: item.index) {
-        cell.apply(pageKey: item.pageKey, index: sub)
-        // 行视图仍按 (pageKey, 族内下标) 取模型（TiebaFeedRowView 的契约，本次不动）：
-        // 取不到才是内容真不在 —— 请宿主重推；查询与行视图完全一致，判据不漂移。
-        if TiebaRowMetrics.shared.feedRow(pageKey: item.pageKey, index: sub) == nil {
+        // 严格按当前量化列宽取模型（未命中时当场同步补测该在屏行），确保单列↔双列
+        // 切换的首帧即可立刻用新宽度重绘，不再读取到旧宽度的 newestIndex 残留模型。
+        let targetWidth = self.itemWidth
+        let resolvedModel: TiebaFeedRowModel?
+        if targetWidth > 0, let id = self.contentIdentity(at: item.index) {
+          resolvedModel =
+            TiebaRowMetrics.shared.feedRow(identity: id, containerWidth: targetWidth)
+            ?? TiebaRowMetrics.shared.ensureFeedRow(
+              identity: id,
+              pageKey: item.pageKey,
+              index: sub,
+              containerWidth: targetWidth
+            )
+            ?? TiebaRowMetrics.shared.feedRow(
+              pageKey: item.pageKey,
+              containerWidth: targetWidth,
+              index: sub
+            )
+            ?? TiebaRowMetrics.shared.feedRow(pageKey: item.pageKey, index: sub)
+        } else if targetWidth > 0 {
+          resolvedModel =
+            TiebaRowMetrics.shared.feedRow(
+              pageKey: item.pageKey,
+              containerWidth: targetWidth,
+              index: sub
+            )
+            ?? TiebaRowMetrics.shared.feedRow(pageKey: item.pageKey, index: sub)
+        } else {
+          resolvedModel = TiebaRowMetrics.shared.feedRow(pageKey: item.pageKey, index: sub)
+        }
+        cell.apply(pageKey: item.pageKey, index: sub, model: resolvedModel)
+        if resolvedModel == nil {
           self.notifyPageDataMissing()
         }
       } else {
@@ -975,9 +1039,22 @@ public final class TiebaKindListContentView: UIView {
     // 所以不是"整页重绑"；调用点在 layoutSubviews，同一布局趟最多一次，量化宽度相同的
     // 重复调用直接命中相等判断（分屏连续拖动按帧合并，不会每个 0.5pt 都重配）。
     let width = itemWidth
-    if width != lastReconfiguredWidth {
+    if width > 0, abs(width - lastReconfiguredWidth) > 0.5 {
       lastReconfiguredWidth = width
-      if itemCount > 0 { reconfigureSamePageItems() }
+      // 宽度变化后立刻作废旧宽行高/页头缓存、重配在屏行（feedCellRegistration 会按新宽度同步补测），
+      // 并同步失效 TiebaRowListLayout：保证单列↔双列动画当帧即以合适宽度重排，零残留旧宽卡片。
+      frameHeightCache = nil
+      headerHeightCache = nil
+      rememberedHeights.removeAll(keepingCapacity: true)
+      if itemCount > 0 {
+        reconfigureSamePageItems()
+        if let layout = collectionView.collectionViewLayout as? TiebaRowListLayout {
+          layout.invalidateAndRebuild()
+        } else {
+          collectionView.collectionViewLayout.invalidateLayout()
+        }
+        refreshGeometry()
+      }
     }
     let count = pageRowCount
     guard count != itemCount else { return }

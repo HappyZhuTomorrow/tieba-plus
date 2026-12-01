@@ -69,8 +69,21 @@ public final class TiebaFeedRowView: UIView, UIScrollViewDelegate {
     self.pageKey = pageKey
     self.rowIndex = index
     applying = false
-    loadModel(pageKey: pageKey, index: index)
+    loadModel(pageKey: pageKey, index: index, preloaded: nil)
   }
+
+  /// 赋值 (pageKey, index, model)：列表侧已按当前列宽精确定位（或同步补测）好模型时直接传入，
+  /// 避免在单列↔双列分栏切换瞬间误读到旧宽度的 newestIndex 缓存导致卡片宽卡死。
+  public func apply(pageKey: String, index: Int, model preloaded: TiebaFeedRowModel?) {
+    applying = true
+    self.pageKey = pageKey
+    self.rowIndex = index
+    applying = false
+    loadModel(pageKey: pageKey, index: index, preloaded: preloaded)
+  }
+
+  /// 当前已绑定模型的量化列宽（供列表侧检测在屏 cell 是否停留在旧宽度）。
+  var renderedModelWidth: CGFloat? { model?.containerWidth }
 
   /// 右上角「更多」菜单选中项（dislike / block / copy-title）：业务动作全在 JS
   /// （不感兴趣面板 / 屏蔽作者 / 复制标题，见 FeedContent 的 rowMenuAction）。

@@ -5,6 +5,13 @@ import UIKit
 final class TiebaExploreViewController: UIViewController, TiebaTabReselectable, TiebaNativeScreen {
   private let segmented = TiebaExploreSegmentedControl(titles: ["推荐", "关注", "热榜"])
   private let titleLabel = UILabel()
+  /// 宽屏布局切换胶囊（自动双列新版 ↔ 点击单列旧版）；窄屏隐藏且在 UIStackView 中自动零宽折叠。
+  private let splitModeButton = UIButton(type: .system)
+  private let headerLeftStack = UIStackView()
+  private var splitModePointer: TiebaPointerInteraction?
+  private var splitModeVisible = false
+  private var splitModeEnabled = true
+  private var splitModeCompact = false
   private let container = UIView()
   private let personalized = TiebaExploreFeedViewController(segment: .personalized)
   private let concern = TiebaExploreFeedViewController(segment: .concern)
@@ -18,6 +25,8 @@ final class TiebaExploreViewController: UIViewController, TiebaTabReselectable, 
   private var headerTraitRegistration: UITraitChangeRegistration?
   /// 宽屏左右分栏（TiebaExploreSplitViewController）回调：推荐 / 关注 / 热榜三段统一经此透传。
   var onOpenThread: ((_ threadId: String, _ postId: String?, _ forumName: String?, _ forumId: String?) -> Bool)?
+  /// 点击顶栏「双列 / 单列」布局切换按钮时回调给外层分栏容器。
+  var onToggleSplitMode: (() -> Void)?
 
   override func viewDidLoad() {
     super.viewDidLoad()
@@ -32,13 +41,20 @@ final class TiebaExploreViewController: UIViewController, TiebaTabReselectable, 
     titleLabel.accessibilityTraits = .header
     segmented.addTarget(self, action: #selector(handleSegmentChange), for: .valueChanged)
     segmented.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    for subview in [titleLabel, segmented, container] as [UIView] {
+    configureSplitModeButton()
+    headerLeftStack.axis = .horizontal
+    headerLeftStack.alignment = .center
+    headerLeftStack.spacing = 10
+    headerLeftStack.addArrangedSubview(titleLabel)
+    headerLeftStack.addArrangedSubview(splitModeButton)
+    for subview in [headerLeftStack, segmented, container] as [UIView] {
       subview.translatesAutoresizingMaskIntoConstraints = false
       view.addSubview(subview)
     }
     let safe = view.safeAreaLayoutGuide
     NSLayoutConstraint.activate([
-      titleLabel.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 20),
+      headerLeftStack.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 20),
+      splitModeButton.heightAnchor.constraint(equalToConstant: 32),
       segmented.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
       container.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       container.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -46,17 +62,17 @@ final class TiebaExploreViewController: UIViewController, TiebaTabReselectable, 
       container.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
     compactHeaderConstraints = [
-      titleLabel.centerYAnchor.constraint(equalTo: segmented.centerYAnchor),
+      headerLeftStack.centerYAnchor.constraint(equalTo: segmented.centerYAnchor),
       segmented.topAnchor.constraint(equalTo: safe.topAnchor, constant: 2),
       segmented.leadingAnchor.constraint(
-        greaterThanOrEqualTo: titleLabel.trailingAnchor,
-        constant: 12
+        greaterThanOrEqualTo: headerLeftStack.trailingAnchor,
+        constant: 8
       ),
     ]
     accessibilityHeaderConstraints = [
-      titleLabel.topAnchor.constraint(equalTo: safe.topAnchor, constant: 8),
-      titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -20),
-      segmented.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 10),
+      headerLeftStack.topAnchor.constraint(equalTo: safe.topAnchor, constant: 8),
+      headerLeftStack.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -16),
+      segmented.topAnchor.constraint(equalTo: headerLeftStack.bottomAnchor, constant: 10),
       segmented.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
     ]
     updateHeaderLayout(animated: false)
@@ -93,6 +109,57 @@ final class TiebaExploreViewController: UIViewController, TiebaTabReselectable, 
 
   func screenThemeDidChange() {
     view.backgroundColor = TiebaListAppearance.pageBackground
+    applySplitModeButtonStyle()
+  }
+
+  /// 由外层 TiebaExploreSplitViewController 同步顶栏「双列 / 单列」切换胶囊的可见性与样式。
+  func setSplitTogglePresentation(visible: Bool, splitEnabled: Bool, compact: Bool) {
+    splitModeVisible = visible
+    splitModeEnabled = splitEnabled
+    splitModeCompact = compact
+    splitModeButton.isHidden = !visible
+    headerLeftStack.spacing = compact ? 6 : 10
+    applySplitModeButtonStyle()
+  }
+
+  private func configureSplitModeButton() {
+    splitModeButton.isHidden = true
+    splitModeButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+    splitModeButton.setContentHuggingPriority(.required, for: .horizontal)
+    splitModeButton.addAction(UIAction { [weak self] _ in
+      self?.onToggleSplitMode?()
+    }, for: .touchUpInside)
+    splitModePointer = TiebaPointerInteraction(view: splitModeButton)
+    applySplitModeButtonStyle()
+  }
+
+  private func applySplitModeButtonStyle() {
+    var config: UIButton.Configuration = if #available(iOS 26.0, *) { .glass() } else { .gray() }
+    config.cornerStyle = .capsule
+    config.image = UIImage(
+      systemName: splitModeEnabled ? "rectangle.split.2x1" : "rectangle",
+      withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+    )
+    if splitModeCompact {
+      config.title = nil
+      config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
+    } else {
+      config.title = splitModeEnabled ? "自动双列" : "点击单列"
+      config.imagePadding = 5
+      config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 12)
+      config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+        var out = incoming
+        out.font = TiebaSimpleText.font(size: 12, weight: .semibold)
+        return out
+      }
+    }
+    config.baseForegroundColor = splitModeEnabled
+      ? TiebaChromeTheme.current.tint
+      : TiebaExploreSurface.readablePrimary.withAlphaComponent(0.72)
+    splitModeButton.configuration = config
+    splitModeButton.accessibilityLabel = splitModeEnabled
+      ? "当前为自动双列分栏（新版），点击切换为点击单列（旧版）"
+      : "当前为点击单列（旧版），点击切换为自动双列分栏（新版）"
   }
 
   /// AX 下标题与分段改为纵向，分段占满宽度；标准字号保留标题在左、分段在右。

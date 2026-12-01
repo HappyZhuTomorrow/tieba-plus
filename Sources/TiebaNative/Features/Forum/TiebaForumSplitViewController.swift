@@ -8,6 +8,7 @@
 import UIKit
 
 final class TiebaForumSplitViewController: UIViewController, TiebaNativeScreen {
+  static let splitPreferenceKey = "wideScreenSplitEnabled"
   /// 启用左右分栏的最小画布宽度（iPhone Duo 7.6" 展开态约 740–840pt，iPad 竖/横屏 768–1366pt）。
   private static let splitMinWidth: CGFloat = 660
 
@@ -16,12 +17,27 @@ final class TiebaForumSplitViewController: UIViewController, TiebaNativeScreen {
   private var activeThreadId: String?
   private var isDetailExpanded = false
   private var lastCanShowSplit = false
+  /// 宽屏布局模式偏好：true = 自动双列分栏（新版）；false = 点击保持单列全屏推入（旧版）。
+  private var isSplitModeEnabled = TiebaPreferences.bool(splitPreferenceKey, default: true)
+  private nonisolated(unsafe) var prefToken: NSObjectProtocol?
 
   private let forumContainer = UIView()
   private let dividerView = UIView()
   private let detailContainer = UIView()
+  private let pill = TiebaPhotoBrowserPillView()
 
   private var traitRegistration: UITraitChangeRegistration?
+
+  private lazy var splitModeItem: UIBarButtonItem = {
+    let item = UIBarButtonItem(
+      image: UIImage(systemName: "rectangle.split.2x1"),
+      style: .plain,
+      target: nil,
+      action: nil
+    )
+    item.primaryAction = UIAction { [weak self] _ in self?.toggleSplitModePreference() }
+    return item
+  }()
 
   private lazy var expandDetailItem: UIBarButtonItem = {
     let item = UIBarButtonItem(
@@ -63,15 +79,17 @@ final class TiebaForumSplitViewController: UIViewController, TiebaNativeScreen {
   }
 
   var screenRightBarItems: [UIBarButtonItem]? {
+    updateSplitModeItemAppearance()
     guard hasDetail else {
-      return forumVC.screenRightBarItems
+      let base = forumVC.screenRightBarItems ?? []
+      return canShowSplit ? base + [splitModeItem] : base
     }
     updateExpandItemIcon()
     if canShowSplit {
       if isDetailExpanded {
-        return [closeDetailItem, expandDetailItem]
+        return [closeDetailItem, expandDetailItem, splitModeItem]
       }
-      return [closeDetailItem, expandDetailItem] + (forumVC.screenRightBarItems ?? [])
+      return [closeDetailItem, expandDetailItem, splitModeItem] + (forumVC.screenRightBarItems ?? [])
     }
     // 折叠外屏/窄分屏态下仍停留在当前帖子时，提供一键关闭回到吧列表。
     return [closeDetailItem]
@@ -83,6 +101,11 @@ final class TiebaForumSplitViewController: UIViewController, TiebaNativeScreen {
     let tint = TiebaChromeTheme.current.navTint
     expandDetailItem.tintColor = tint
     closeDetailItem.tintColor = tint
+    updateSplitModeItemAppearance()
+  }
+
+  deinit {
+    if let prefToken { NotificationCenter.default.removeObserver(prefToken) }
   }
 
   // MARK: - 初始化
@@ -114,8 +137,22 @@ final class TiebaForumSplitViewController: UIViewController, TiebaNativeScreen {
     view.addSubview(detailContainer)
     view.addSubview(dividerView)
 
+    pill.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(pill)
+    NSLayoutConstraint.activate([
+      pill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+      pill.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
+      pill.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, multiplier: 0.82),
+      pill.widthAnchor.constraint(lessThanOrEqualToConstant: TiebaLayout.floatingMaxWidth),
+    ])
+
+    prefToken = TiebaPreferenceChange.observe(key: Self.splitPreferenceKey) { [weak self] in
+      MainActor.assumeIsolated { self?.syncSplitModePreference() }
+    }
+
     embed(forumVC, in: forumContainer)
     lastCanShowSplit = canShowSplit
+    updateSplitModeItemAppearance()
 
     traitRegistration = registerForTraitChanges([
       UITraitHorizontalSizeClass.self,
@@ -131,10 +168,8 @@ final class TiebaForumSplitViewController: UIViewController, TiebaNativeScreen {
     layoutPanes()
     if nowCanSplit != lastCanShowSplit {
       lastCanShowSplit = nowCanSplit
-      if hasDetail {
-        tiebaRouteHost?.syncNativeScreenChrome()
-        TiebaChrome.markChromeDirty()
-      }
+      tiebaRouteHost?.syncNativeScreenChrome()
+      TiebaChrome.markChromeDirty()
     }
   }
 
@@ -181,8 +216,48 @@ final class TiebaForumSplitViewController: UIViewController, TiebaNativeScreen {
 
   // MARK: - 分栏控制
 
+  private func toggleSplitModePreference() {
+    TiebaSceneHaptics.fire("toggle")
+    let next = !isSplitModeEnabled
+    isSplitModeEnabled = next
+    _ = TiebaPreferences.set(Self.splitPreferenceKey, bool: next)
+    if !next, hasDetail {
+      closeDetail(animated: true)
+    }
+    updateSplitModeItemAppearance()
+    tiebaRouteHost?.syncNativeScreenChrome()
+    view.bringSubviewToFront(pill)
+    pill.showResult(
+      success: true,
+      text: next ? "已切换：自动双列（新版）" : "已切换：点击单列（旧版）"
+    )
+  }
+
+  private func syncSplitModePreference() {
+    let latest = TiebaPreferences.bool(Self.splitPreferenceKey, default: true)
+    guard latest != isSplitModeEnabled else { return }
+    isSplitModeEnabled = latest
+    if !latest, hasDetail {
+      closeDetail(animated: true)
+    }
+    updateSplitModeItemAppearance()
+    tiebaRouteHost?.syncNativeScreenChrome()
+  }
+
+  private func updateSplitModeItemAppearance() {
+    splitModeItem.image = UIImage(
+      systemName: isSplitModeEnabled ? "rectangle.split.2x1" : "rectangle"
+    )
+    splitModeItem.tintColor = isSplitModeEnabled
+      ? TiebaChromeTheme.current.tint
+      : TiebaChromeTheme.current.navTint
+    splitModeItem.accessibilityLabel = isSplitModeEnabled
+      ? "当前为自动双列分栏（新版），点击切换为点击单列（旧版）"
+      : "当前为点击单列（旧版），点击切换为自动双列分栏（新版）"
+  }
+
   private func openDetailThread(id: String) -> Bool {
-    guard canShowSplit else { return false }
+    guard canShowSplit, isSplitModeEnabled else { return false }
     if activeThreadId == id, let existing = detailVC {
       existing.scrollToTop(animated: true)
       return true
@@ -238,7 +313,11 @@ final class TiebaForumSplitViewController: UIViewController, TiebaNativeScreen {
           usingSpringWithDamping: 0.92,
           initialSpringVelocity: 0,
           options: [.allowUserInteraction, .beginFromCurrentState],
-          animations: apply
+          animations: apply,
+          completion: { _ in
+            self.forumContainer.setNeedsLayout()
+            self.forumContainer.layoutIfNeeded()
+          }
         )
       }
     } else {
@@ -281,7 +360,13 @@ final class TiebaForumSplitViewController: UIViewController, TiebaNativeScreen {
         usingSpringWithDamping: 0.92,
         initialSpringVelocity: 0,
         options: [.allowUserInteraction, .beginFromCurrentState],
-        animations: apply
+        animations: apply,
+        completion: { _ in
+          self.forumContainer.setNeedsLayout()
+          self.forumContainer.layoutIfNeeded()
+          self.detailContainer.setNeedsLayout()
+          self.detailContainer.layoutIfNeeded()
+        }
       )
     }
   }

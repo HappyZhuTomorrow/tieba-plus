@@ -10,6 +10,8 @@ import UIKit
 final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeScreen {
   var screenTitle: String? { nil }
   var screenRightBarItems: [UIBarButtonItem]? { forumBarItems() }
+  /// 作为右侧分栏嵌入贴吧页时注入：删帖等收尾动作直接关闭右侧分栏而非退出整个贴吧。
+  var onCloseEmbedded: (() -> Void)?
 
   private let threadId: String
   /// 进帖定位锚点（回复 pid）。带锚点取页失败时会清空重试一次（见 reload），
@@ -419,7 +421,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
       palette: list.palette.base
     )
     recordVisitIfNeeded()
-    if let host = parent as? TiebaRouteHostViewController { host.syncNativeScreenChrome() }
+    tiebaRouteHost?.syncNativeScreenChrome()
     #if DEBUG
     if ProcessInfo.processInfo.environment["TIEBA_UI_OPEN_SUBPOSTS"] == "1",
       didAutoOpenSubposts == false,
@@ -1150,7 +1152,11 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
           pill.showResult(success: true, text: "已删除回复")
         } else {
           pill.showResult(success: true, text: "已删除帖子")
-          _ = TiebaNavigator.shared.goBack()
+          if let onCloseEmbedded {
+            onCloseEmbedded()
+          } else {
+            _ = TiebaNavigator.shared.goBack()
+          }
         }
       } catch {
         TiebaSceneHaptics.fire("action-fail")

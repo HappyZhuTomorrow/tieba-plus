@@ -601,3 +601,15 @@ public final class TiebaRouteHostViewController: UIViewController {
     syncContentScrollView()
   }
 }
+
+extension UIViewController {
+  /// 沿 parent 链上溯查找宿主 TiebaRouteHostViewController（支持容器 VC 内嵌子页面，如贴吧左右分栏）。
+  var tiebaRouteHost: TiebaRouteHostViewController? {
+    var cursor: UIViewController? = parent
+    while let current = cursor {
+      if let host = current as? TiebaRouteHostViewController { return host }
+      cursor = current.parent
+    }
+    return nil
+  }
+}

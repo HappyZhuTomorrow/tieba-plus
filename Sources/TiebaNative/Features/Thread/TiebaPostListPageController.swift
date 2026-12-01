@@ -144,7 +144,7 @@ class TiebaPostListPageController: UIViewController {
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     TiebaThreadMediaCoordinator.shared.setVisibleKeys(nil)
-    if let host = parent as? TiebaRouteHostViewController { host.syncNativeScreenChrome() }
+    tiebaRouteHost?.syncNativeScreenChrome()
   }
 
   override func viewWillDisappear(_ animated: Bool) {
@@ -301,7 +301,11 @@ class TiebaPostListPageController: UIViewController {
     inFlight.remove(key)
   }
 
-  var presenterViewController: UIViewController { parent ?? self }
+  var presenterViewController: UIViewController { tiebaRouteHost ?? parent ?? self }
+
+  func scrollToTop(animated: Bool) {
+    list.scrollToTop(animated: animated)
+  }
 
   /// 查看器顶栏标题：回复文字前 30 字（与旧页同规则）。
   static func floorSummary(_ post: TiebaThreadPost) -> String {

@@ -57,6 +57,8 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
   private var historyExpanded = true
   var sortMode: SortMode = .level  // 放宽：拆分后 TiebaHomeViewController+Part.swift 也要读写它（35 号 §4 纪律：只放宽被跨文件引用的那一处）
   private var isSingleColumn = true
+  /// 当前生效的贴吧列表列数（1 / 2 / 3）；用于折叠/展开或侧边栏开关引起列数变化时刷新单元格样式。
+  private var activeColumnCount = 1
   private var isLoading = false
   private var isUserRefresh = false
   private var hasLoadedOnce = false
@@ -189,6 +191,8 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
     topBarTraitRegistration = registerForTraitChanges([
       UITraitPreferredContentSizeCategory.self,
       UITraitAccessibilityContrast.self,
+      UITraitHorizontalSizeClass.self,
+      UITraitVerticalSizeClass.self,
     ]) {
       (controller: TiebaHomeViewController, _: UITraitCollection) in
       controller.updateTopBarTypography()
@@ -792,9 +796,11 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
       ) as? TiebaHomeForumCell
       guard let self, self.displayedForums.indices.contains(indexPath.item) else { return cell }
       let forum = self.displayedForums[indexPath.item]
+      let isGrid = self.activeColumnCount > 1
       cell?.configure(
         forum: forum,
-        showsHairline: self.usesSingleColumnLayout && TiebaListAppearance.isFlat
+        showsHairline: !isGrid && TiebaListAppearance.isFlat,
+        isGrid: isGrid
       )
       cell?.onUnfollow = { [weak self] in self?.confirmUnfollow(forum) }
       if self.entrancePending { cell?.playEntrance(index: indexPath.item) }
@@ -824,11 +830,7 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
       collectionView.contentInset = desiredInset
     }
     let safeWidth = max(view.bounds.width - safeLeft - safeRight, 0)
-    let size = itemSize(for: safeWidth)
-    if layout.itemSize != size {
-      layout.itemSize = size
-      layout.invalidateLayout()
-    }
+    syncLayoutMetrics(for: safeWidth)
   }
 
   override func viewSafeAreaInsetsDidChange() {
@@ -837,13 +839,50 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
   }
 
   /// 尺寸变化只失效布局：全量 reloadData 会与 diffable dataSource 的快照应用
-  /// 打架（每次出现都整屏重载）。
+  /// 打架（每次出现都整屏重载）；仅在列数档位翻转（1 ↔ 2 ↔ 3）时重配可见单元格外观。
   private func updateLayoutMetrics() {
     let safeWidth = max(view.bounds.width - view.safeAreaInsets.left - view.safeAreaInsets.right, 0)
-    let size = itemSize(for: safeWidth)
-    guard layout.itemSize != size else { return }
-    layout.itemSize = size
-    layout.invalidateLayout()
+    syncLayoutMetrics(for: safeWidth)
+  }
+
+  private func syncLayoutMetrics(for safeWidth: CGFloat) {
+    let columns = columnCount(for: safeWidth)
+    let isGrid = columns > 1
+    let horizontalInset: CGFloat = isGrid ? 16 : listHorizontalInset
+    let interitemSpacing: CGFloat = isGrid ? 10 : 4
+    let lineSpacing: CGFloat = isGrid ? 10 : listLineSpacing
+    let sectionInset = UIEdgeInsets(
+      top: (isGrid || !TiebaListAppearance.isFlat) ? 8 : 0,
+      left: horizontalInset,
+      bottom: 24,
+      right: horizontalInset
+    )
+    var needsInvalidate = false
+    if layout.minimumInteritemSpacing != interitemSpacing {
+      layout.minimumInteritemSpacing = interitemSpacing
+      needsInvalidate = true
+    }
+    if layout.minimumLineSpacing != lineSpacing {
+      layout.minimumLineSpacing = lineSpacing
+      needsInvalidate = true
+    }
+    if layout.sectionInset != sectionInset {
+      layout.sectionInset = sectionInset
+      needsInvalidate = true
+    }
+    let size = itemSize(for: safeWidth, columns: columns, horizontalInset: horizontalInset, interitemSpacing: interitemSpacing)
+    if layout.itemSize != size {
+      layout.itemSize = size
+      needsInvalidate = true
+    }
+    let columnsChanged = columns != activeColumnCount
+    activeColumnCount = columns
+    if needsInvalidate {
+      layout.invalidateLayout()
+    }
+    if columnsChanged, dataSource != nil {
+      applyList()
+    }
   }
 
   /// 列表左右外边距：卡片档 16（卡片浮在分组灰底上），扁平档 0（通栏）。
@@ -851,24 +890,34 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
   /// 行间距：卡片档 8（卡与卡之间留缝），扁平档 0（行紧贴，由行底发际线分隔）。
   private var listLineSpacing: CGFloat { TiebaListAppearance.isFlat ? 0 : 8 }
 
-  /// AX 大字号强制单列：两列时名字/关注数没有足够宽度，会互相挤压。
-  private var usesSingleColumnLayout: Bool {
-    isSingleColumn || traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+  /// 按当前安全区可用宽度自动决定贴吧列表列数：
+  /// - 无障碍大字号始终 1 列（避免吧名/关注数互相挤压）；
+  /// - iPhone Duo 展开内屏 / iPad 宽画布（>= 660pt）自动 3 列，中等宽画布（>= 440pt，如展开侧边栏时）自动 2 列；
+  /// - 窄屏（手机竖屏 / 折叠外屏 / iPad 窄分屏）遵循「关注吧列表单列」设置。
+  private func columnCount(for width: CGFloat) -> Int {
+    if traitCollection.preferredContentSizeCategory.isAccessibilityCategory { return 1 }
+    if width >= 660 { return 3 }
+    if width >= 440 { return 2 }
+    return isSingleColumn ? 1 : 2
   }
 
-  private func itemSize(for width: CGFloat) -> CGSize {
-    let available = max(width - listHorizontalInset * 2, 0)
+  private func itemSize(
+    for width: CGFloat,
+    columns: Int,
+    horizontalInset: CGFloat,
+    interitemSpacing: CGFloat
+  ) -> CGSize {
+    let available = max(width - horizontalInset * 2, 0)
     let nameLine = ceil(TiebaSimpleText.font(size: 15, weight: .semibold).lineHeight)
     let metaLine = ceil(TiebaSimpleText.font(size: 12, weight: .regular).lineHeight)
     let nameLines: CGFloat = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 2 : 1
     let textHeight = nameLine * nameLines + 2 + metaLine
-    if usesSingleColumnLayout {
+    if columns <= 1 {
       return CGSize(width: available, height: max(62, textHeight + 24))
     }
-    // iPhone Duo 展开内屏 / iPad 宽屏（>= 640pt）自动采用 3 列网格，紧凑外屏保持 2 列。
-    let columns: CGFloat = available >= 640 ? 3 : 2
-    let totalGap = (columns - 1) * 4
-    return CGSize(width: max(floor((available - totalGap) / columns), 0), height: max(58, textHeight + 20))
+    let cols = CGFloat(columns)
+    let totalGap = (cols - 1) * interitemSpacing
+    return CGSize(width: max(floor((available - totalGap) / cols), 0), height: max(60, textHeight + 22))
   }
 
   private func sortedForums() -> [TiebaForumInfo] {
@@ -943,13 +992,6 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
   /// 幂等，可重复调用。
   private func applyAppearance() {
     view.backgroundColor = .systemBackground
-    layout.minimumLineSpacing = listLineSpacing
-    layout.sectionInset = UIEdgeInsets(
-      top: TiebaListAppearance.isFlat ? 0 : 8,
-      left: listHorizontalInset,
-      bottom: 24,
-      right: listHorizontalInset
-    )
     updateLayoutMetrics()
     applyList()
   }

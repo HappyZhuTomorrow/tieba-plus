@@ -142,7 +142,9 @@ final class TiebaHabitSettingsViewController: TiebaFormPageController {
         title: "首页",
         rows: [
           toggle("homePageShowHistoryForum", "显示历史吧", "clock.fill", default: true),
-          toggle("forumListSingle", "关注吧列表单列", "list.bullet", default: true),
+          toggle(
+            "forumListSingle", "关注吧列表单列", "list.bullet", default: true,
+            subtitle: "仅影响窄屏（竖屏手机 / 折叠外屏）；iPhone Duo 展开态与 iPad 自动按宽度双列 / 三列显示"),
           TiebaFormRow(
             id: "startTab",
             kind: .picker,

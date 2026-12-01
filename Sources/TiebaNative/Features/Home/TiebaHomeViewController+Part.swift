@@ -82,6 +82,10 @@ final class TiebaHomeForumCell: UICollectionViewCell {
   private let checkIcon = UIImageView()
   private var textToChip: NSLayoutConstraint?
   private var textToEdge: NSLayoutConstraint?
+  private var avatarLeading: NSLayoutConstraint?
+  private var textLeading: NSLayoutConstraint?
+  private var chipTrailing: NSLayoutConstraint?
+  private var isGridStyle = false
   private var playedEntrance = false
 
   override init(frame: CGRect) {
@@ -131,17 +135,23 @@ final class TiebaHomeForumCell: UICollectionViewCell {
       lessThanOrEqualTo: card.trailingAnchor, constant: -14)
     textToChip = toChip
     textToEdge = toEdge
+    let avatarLead = avatar.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14)
+    let textLead = textColumn.leadingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 10)
+    let chipTrail = chip.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14)
+    avatarLeading = avatarLead
+    textLeading = textLead
+    chipTrailing = chipTrail
     NSLayoutConstraint.activate([
       card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
       card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
       card.topAnchor.constraint(equalTo: contentView.topAnchor),
       card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-      avatar.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
+      avatarLead,
       avatar.centerYAnchor.constraint(equalTo: card.centerYAnchor),
-      textColumn.leadingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 10),
+      textLead,
       textColumn.centerYAnchor.constraint(equalTo: card.centerYAnchor),
       toChip,
-      chip.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+      chipTrail,
       chip.centerYAnchor.constraint(equalTo: card.centerYAnchor),
       chipStack.leadingAnchor.constraint(equalTo: chip.leadingAnchor, constant: 6),
       chipStack.trailingAnchor.constraint(equalTo: chip.trailingAnchor, constant: -6),
@@ -164,7 +174,14 @@ final class TiebaHomeForumCell: UICollectionViewCell {
       width: bounds.width,
       height: thickness
     )
-    if TiebaListAppearance.isFlat == false {
+    if isGridStyle {
+      let scale = max(traitCollection.displayScale, 1)
+      card.layer.borderWidth = 1 / scale
+      card.layer.borderColor = UIColor.separator
+        .withAlphaComponent(0.32)
+        .resolvedColor(with: traitCollection)
+        .cgColor
+    } else if TiebaListAppearance.isFlat == false {
       card.layer.borderColor = UIColor.separator
         .withAlphaComponent(0.45)
         .resolvedColor(with: traitCollection)
@@ -175,13 +192,33 @@ final class TiebaHomeForumCell: UICollectionViewCell {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-  /// - Parameter showsHairline: 扁平档 + 单列时才画行底发际线（双列由 4pt 网格间距
-  ///   分隔，画半宽线反而像断线）。
-  func configure(forum: TiebaForumInfo, showsHairline: Bool) {
-    card.backgroundColor = TiebaListAppearance.rowSurface(card: .systemBackground)
-    card.layer.cornerRadius = TiebaListAppearance.surfaceRadius(20)
-    card.layer.borderWidth = 0
-    card.layer.borderColor = UIColor.clear.cgColor
+  /// - Parameter showsHairline: 扁平档 + 单列时才画行底发际线（多列网格由卡片圆角与间距分隔）。
+  /// - Parameter isGrid: 双列 / 三列网格态下给每张吧卡柔和底面与紧凑内边距，提升高密度可读性。
+  func configure(forum: TiebaForumInfo, showsHairline: Bool, isGrid: Bool = false) {
+    isGridStyle = isGrid
+    if isGrid {
+      card.backgroundColor = TiebaAccessibleColors.nestedSurface
+      card.layer.cornerRadius = 16
+      let scale = max(traitCollection.displayScale, 1)
+      card.layer.borderWidth = 1 / scale
+      card.layer.borderColor = UIColor.separator
+        .withAlphaComponent(0.32)
+        .resolvedColor(with: traitCollection)
+        .cgColor
+      avatarLeading?.constant = 10
+      textLeading?.constant = 8
+      chipTrailing?.constant = -10
+      textToEdge?.constant = -10
+    } else {
+      card.backgroundColor = TiebaListAppearance.rowSurface(card: .systemBackground)
+      card.layer.cornerRadius = TiebaListAppearance.surfaceRadius(20)
+      card.layer.borderWidth = 0
+      card.layer.borderColor = UIColor.clear.cgColor
+      avatarLeading?.constant = 14
+      textLeading?.constant = 10
+      chipTrailing?.constant = -14
+      textToEdge?.constant = -14
+    }
     rowHairline.backgroundColor = .separator
     rowHairline.isHidden = !showsHairline
     let tint = TiebaChromeTheme.current.tint
@@ -405,7 +442,7 @@ extension TiebaHomeViewController: UICollectionViewDelegateFlowLayout {
     }
     let inset = collectionView.adjustedContentInset
     return CGSize(
-      width: max(collectionView.bounds.width - layout.sectionInset.left - layout.sectionInset.right, 0),
+      width: max(collectionView.bounds.width - inset.left - inset.right - layout.sectionInset.left - layout.sectionInset.right, 0),
       height: max(collectionView.bounds.height - inset.top - inset.bottom, 320)
     )
   }

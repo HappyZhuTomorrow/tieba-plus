@@ -10,8 +10,10 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
   private var contentSizeRegistration: UITraitChangeRegistration?
   var screenTitle: String? { nil }
   var screenRightBarItems: [UIBarButtonItem]? { barItems() }
+  /// 宽屏左右分栏（TiebaForumSplitViewController）回调：返回 true 表示已在右侧分栏打开，不再整页压栈。
+  var onOpenThread: ((String) -> Bool)?
 
-  private let forumName: String
+  let forumName: String
   private let routeForumId: String
 
   private let list = TiebaKindListContentView()
@@ -163,7 +165,7 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
-    (parent as? TiebaRouteHostViewController)?.syncNativeScreenChrome()
+    tiebaRouteHost?.syncNativeScreenChrome()
   }
 
   override func viewDidLayoutSubviews() {
@@ -325,7 +327,7 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
       self.isUserRefresh = true
       self.load(tab: self.currentTab, page: 1)
       if !result.threadId.isEmpty {
-        TiebaNavigator.shared.navigate(.thread(id: result.threadId))
+        self.navigateToThread(id: result.threadId)
       }
     }
     presenterViewController.present(composer, animated: true)
@@ -336,7 +338,13 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
     TiebaShareSheet.present(text: text, from: presenterViewController)
   }
 
-  private var presenterViewController: UIViewController { parent ?? self }
+  private var presenterViewController: UIViewController { tiebaRouteHost ?? parent ?? self }
+
+  /// 右侧分栏删除帖子后刷新当前吧列表。
+  func refreshAfterExternalDelete() {
+    isUserRefresh = false
+    load(tab: currentTab, page: 1)
+  }
 
   // MARK: - 数据
 
@@ -727,7 +735,7 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
       // 转发引用卡 → 原帖；老数据缺 tid 退回整卡进帖。
       if let quoteId = TiebaFeedRowInteraction.quotedThreadId(in: row) {
         TiebaSceneHaptics.fire("press")
-        TiebaNavigator.shared.navigate(.thread(id: quoteId))
+        navigateToThread(id: quoteId)
       } else {
         openThread(row)
       }
@@ -824,6 +832,12 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
     let id = TiebaSimpleRowParser.string(row["id"]) ?? ""
     guard !id.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
+    navigateToThread(id: id)
+  }
+
+  private func navigateToThread(id: String) {
+    guard !id.isEmpty else { return }
+    if onOpenThread?(id) == true { return }
     TiebaNavigator.shared.navigate(.thread(id: id))
   }
 
@@ -967,7 +981,7 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
             : "关注成功"
           self.pill.showResult(success: true, text: text)
         }
-        (self.parent as? TiebaRouteHostViewController)?.syncNativeScreenChrome()
+        self.tiebaRouteHost?.syncNativeScreenChrome()
         self.refreshMoreMenu()
       } catch {
         // 回滚乐观翻转：按钮/菜单一起回到原态，再报错。

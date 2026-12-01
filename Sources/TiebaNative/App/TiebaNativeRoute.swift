@@ -60,9 +60,9 @@ public enum TiebaNativeRouteTable {
     case .webview(let url, let title):
       return TiebaWebViewController(url: url, title: title)
     // 吧页（原 src/app/forum/[name].tsx）：frsPage proto + 关注/签到，滚动头 =
-    // 吧名片/分段/排序/分类行。
+    // 吧名片/分段/排序/分类行；宽屏（iPhone Duo 展开内屏 / iPad）点开帖子自动左右分栏。
     case .forum(let name, let forumId):
-      return TiebaForumViewController(name: name, forumId: forumId)
+      return TiebaForumSplitViewController(name: name, forumId: forumId)
     // 吧三页（原 src/app/forum/[name]/{detail,rules,bawu}.tsx）：数据走 TiebaForumAPI。
     case .forumDetail(let name, let forumId):
       return TiebaForumDetailViewController(name: name, forumId: forumId)

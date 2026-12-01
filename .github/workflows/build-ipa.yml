@@ -178,7 +178,40 @@ jobs:
           echo "IPA_NAME=${base}.ipa" >> "$GITHUB_ENV"
           mkdir -p build/Payload
           unzip -q bazel-bin/AppStripped.ipa -d build
-          ( cd build && zip -qry "$(basename "${base}.ipa")" Payload )
+          # 兼容全能签等第三方自签工具：清除占位描述文件、Info.plist 转 XML、归正权限/时间戳、重签有效 ad-hoc 封签，并以 zip -X 置顶 Info.plist。
+          app_dir="$(echo build/Payload/*.app)"
+          find build/Payload -name "*.mobileprovision" -delete
+          rm -rf "$app_dir/_CodeSignature"
+          for ext in "$app_dir"/PlugIns/*.appex; do
+            [ -d "$ext" ] || continue
+            rm -rf "$ext/_CodeSignature"
+            plutil -convert xml1 "$ext/Info.plist"
+          done
+          plutil -convert xml1 "$app_dir/Info.plist"
+          xattr -cr build/Payload 2>/dev/null || true
+          find build/Payload -type d -exec chmod 0755 {} +
+          find build/Payload -type f -exec chmod 0644 {} +
+          exec_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app_dir/Info.plist")"
+          chmod 0755 "$app_dir/$exec_name"
+          for ext in "$app_dir"/PlugIns/*.appex; do
+            [ -d "$ext" ] || continue
+            ext_exec="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$ext/Info.plist")"
+            chmod 0755 "$ext/$ext_exec"
+          done
+          find build/Payload -exec touch {} +
+          for ext in "$app_dir"/PlugIns/*.appex; do
+            [ -d "$ext" ] || continue
+            codesign --force --sign - --timestamp=none "$ext"
+          done
+          codesign --force --sign - --timestamp=none "$app_dir"
+          codesign --verify --deep --strict "$app_dir"
+          app_rel="Payload/$(basename "$app_dir")"
+          (
+            cd build
+            COPYFILE_DISABLE=1 /usr/bin/zip -q -X "$(basename "${base}.ipa")" Payload "$app_rel" "$app_rel/Info.plist" "$app_rel/PkgInfo"
+            COPYFILE_DISABLE=1 /usr/bin/zip -q -X -r "$(basename "${base}.ipa")" Payload
+          )
+          /usr/bin/unzip -tq "build/${base}.ipa"
           unzip -l "build/${base}.ipa" | head -20
           # 产物自检：核对最低系统版本、显示名与实际链接的 iOS SDK（iPhone Duo 需 iphoneos27.1+）
           for key in CFBundleDisplayName CFBundleShortVersionString CFBundleVersion MinimumOSVersion DTSDKName DTXcode; do

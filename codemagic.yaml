@@ -110,7 +110,44 @@ workflows:
           rm -rf build
           mkdir -p build/Payload
           unzip -q bazel-bin/AppStripped.ipa -d build
-          ( cd build && zip -qry "${base}.ipa" Payload )
+
+          # 兼容全能签等第三方自签工具：
+          # 1) 删除占位描述文件与被 strip 破坏的旧签名；2) 主包/扩展 Info.plist 转标准 XML；
+          # 3) 规范权限与时间戳；4) 重新做合法 ad-hoc 签名并严格校验；5) 用 zip -X 去除多余 Unix 扩展头并置顶 Info.plist。
+          app_dir="$(echo build/Payload/*.app)"
+          find build/Payload -name "*.mobileprovision" -delete
+          rm -rf "$app_dir/_CodeSignature"
+          for ext in "$app_dir"/PlugIns/*.appex; do
+            [ -d "$ext" ] || continue
+            rm -rf "$ext/_CodeSignature"
+            plutil -convert xml1 "$ext/Info.plist"
+          done
+          plutil -convert xml1 "$app_dir/Info.plist"
+          xattr -cr build/Payload 2>/dev/null || true
+          find build/Payload -type d -exec chmod 0755 {} +
+          find build/Payload -type f -exec chmod 0644 {} +
+          exec_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app_dir/Info.plist")"
+          chmod 0755 "$app_dir/$exec_name"
+          for ext in "$app_dir"/PlugIns/*.appex; do
+            [ -d "$ext" ] || continue
+            ext_exec="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$ext/Info.plist")"
+            chmod 0755 "$ext/$ext_exec"
+          done
+          find build/Payload -exec touch {} +
+          for ext in "$app_dir"/PlugIns/*.appex; do
+            [ -d "$ext" ] || continue
+            codesign --force --sign - --timestamp=none "$ext"
+          done
+          codesign --force --sign - --timestamp=none "$app_dir"
+          codesign --verify --deep --strict "$app_dir"
+
+          app_rel="Payload/$(basename "$app_dir")"
+          (
+            cd build
+            COPYFILE_DISABLE=1 /usr/bin/zip -q -X "${base}.ipa" Payload "$app_rel" "$app_rel/Info.plist" "$app_rel/PkgInfo"
+            COPYFILE_DISABLE=1 /usr/bin/zip -q -X -r "${base}.ipa" Payload
+          )
+          /usr/bin/unzip -tq "$ipa_path"
 
           echo "=== IPA Metadata ==="
           plist="$(echo build/Payload/*.app/Info.plist)"

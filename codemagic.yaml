@@ -1,0 +1,134 @@
+workflows:
+  ios-unsigned-ipa:
+    name: Build iOS Unsigned IPA (iPhone Duo / iOS 27 SDK)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+      vars:
+        RELEASE_TAG: "v2.2.0-plus.3"
+        CONFIGURATION: "Release"
+    cache:
+      cache_paths:
+        - $HOME/.bazel_cache/disk
+        - $HOME/.bazel_cache/repository
+    scripts:
+      - name: Show Xcode 27.x toolchain
+        script: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          xcode-select -p
+          xcodebuild -version
+          xcodebuild -showsdks
+          swift --version
+
+      - name: Configure Bazel cache & verify protoc visibility
+        script: |
+          set -euo pipefail
+          mkdir -p "$HOME/.bazel_cache/disk" "$HOME/.bazel_cache/repository"
+          cat > .bazelrc.user <<EOF
+          build --disk_cache=$HOME/.bazel_cache/disk
+          build --repository_cache=$HOME/.bazel_cache/repository
+          EOF
+          cat .bazelrc.user
+
+          if grep -q 'name = "Proto"' Sources/TiebaNative/BUILD.bazel; then
+            total=$(ls Sources/TiebaNative/Proto/Generated/*.pb.swift | wc -l | tr -d ' ')
+            missing=$(grep -L 'public ' Sources/TiebaNative/Proto/Generated/*.pb.swift | wc -l | tr -d ' ')
+            echo "protoc 产物: $total 个，其中不含任何 public 声明的: $missing 个"
+            if [ "$missing" != "0" ]; then
+              echo "ERROR: $missing protoc files missing public declarations"
+              grep -L 'public ' Sources/TiebaNative/Proto/Generated/*.pb.swift | head -5
+              exit 1
+            fi
+          fi
+
+      - name: Install Bazelisk & generate placeholder provisioning profiles
+        script: |
+          set -euo pipefail
+          if ! command -v bazel >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install bazelisk
+          fi
+          bazel --version
+
+          mkdir -p Signing
+          keep=0
+          for out in Signing/app.mobileprovision Signing/ext.mobileprovision; do
+            if [ -f "$out" ] && [ "$(wc -c < "$out" | tr -d ' ')" -gt 4096 ]; then
+              keep=1
+            fi
+          done
+          if [ "$keep" = "1" ]; then
+            echo "keep existing provisioning profiles"
+          else
+            tmp="$(mktemp -d)"
+            trap 'rm -rf "$tmp"' EXIT
+            cat > "$tmp/profile.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>AppIDName</key><string>BuildPlaceholder</string>
+          <key>ApplicationIdentifierPrefix</key><array><string>0000000000</string></array>
+          <key>CreationDate</key><date>2026-01-01T00:00:00Z</date>
+          <key>Platform</key><array><string>iOS</string></array>
+          <key>Entitlements</key><dict/>
+          <key>ExpirationDate</key><date>2040-01-01T00:00:00Z</date>
+          <key>Name</key><string>BuildPlaceholder</string>
+          <key>TeamIdentifier</key><array><string>0000000000</string></array>
+          <key>TeamName</key><string>BuildPlaceholder</string>
+          <key>TimeToLive</key><integer>3650</integer>
+          <key>UUID</key><string>00000000-0000-0000-0000-000000000000</string>
+          <key>Version</key><integer>1</integer>
+          </dict></plist>
+          PLIST
+            openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tmp/key.pem" -out "$tmp/cert.pem" \
+              -days 3650 -subj "/CN=BuildPlaceholder" 2>/dev/null
+            for out in Signing/app.mobileprovision Signing/ext.mobileprovision; do
+              openssl smime -sign -in "$tmp/profile.plist" -signer "$tmp/cert.pem" -inkey "$tmp/key.pem" \
+                -nodetach -outform der -out "$out" 2>/dev/null
+              echo "wrote $out ($(wc -c < "$out" | tr -d ' ') bytes)"
+            done
+          fi
+
+      - name: Build unsigned device IPA (Bazel)
+        script: |
+          set -euo pipefail
+          mode=$([ "${CONFIGURATION:-Release}" = "Release" ] && echo release || echo debug)
+          bazel build //:AppStripped --config=ci --config="$mode"
+
+      - name: Package & verify iOS 27.1+ SDK IPA
+        script: |
+          set -euo pipefail
+          tag="${CM_TAG:-${RELEASE_TAG:-}}"
+          if [ -n "$tag" ]; then
+            base="TiebaPlus-${tag}-unsigned"
+          else
+            short_sha="$(git rev-parse --short=7 HEAD)"
+            base="TiebaPlus-unsigned-${short_sha}"
+          fi
+          ipa_path="build/${base}.ipa"
+          rm -rf build
+          mkdir -p build/Payload
+          unzip -q bazel-bin/AppStripped.ipa -d build
+          ( cd build && zip -qry "${base}.ipa" Payload )
+
+          echo "=== IPA Metadata ==="
+          plist="$(echo build/Payload/*.app/Info.plist)"
+          for key in CFBundleDisplayName CFBundleShortVersionString CFBundleVersion MinimumOSVersion DTSDKName DTXcode; do
+            printf "%s = " "$key"
+            /usr/libexec/PlistBuddy -c "Print :$key" "$plist" || true
+          done
+          echo "=== Supported Interface Orientations ==="
+          /usr/libexec/PlistBuddy -c "Print :UISupportedInterfaceOrientations" "$plist" || true
+
+          sdk_name="$(/usr/libexec/PlistBuddy -c 'Print :DTSDKName' "$plist")"
+          echo "Detected DTSDKName: $sdk_name"
+          if ! echo "$sdk_name" | grep -Eq '^iphoneos(27\.[1-9]|2[8-9]\.|[3-9][0-9]\.)'; then
+            echo "ERROR: Expected iOS 27.1+ SDK for native iPhone Duo support, got: $sdk_name"
+            exit 1
+          fi
+
+          ls -lh "$ipa_path"
+          shasum -a 256 "$ipa_path"
+    artifacts:
+      - build/*.ipa

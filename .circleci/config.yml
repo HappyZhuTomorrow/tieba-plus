@@ -32,10 +32,8 @@ jobs:
           command: |
             set -euo pipefail
             mkdir -p "$HOME/.bazel_cache/disk" "$HOME/.bazel_cache/repository"
-            cat > .bazelrc.user <<EOF
-            build --disk_cache=$HOME/.bazel_cache/disk
-            build --repository_cache=$HOME/.bazel_cache/repository
-            EOF
+            printf 'build --disk_cache=%s\nbuild --repository_cache=%s\n' \
+              "$HOME/.bazel_cache/disk" "$HOME/.bazel_cache/repository" > .bazelrc.user
             cat .bazelrc.user
 
             if grep -q 'name = "Proto"' Sources/TiebaNative/BUILD.bazel; then
@@ -77,24 +75,23 @@ jobs:
             else
               tmp="$(mktemp -d)"
               trap 'rm -rf "$tmp"' EXIT
-              cat > "$tmp/profile.plist" <<'PLIST'
-            <?xml version="1.0" encoding="UTF-8"?>
-            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-            <plist version="1.0"><dict>
-            <key>AppIDName</key><string>BuildPlaceholder</string>
-            <key>ApplicationIdentifierPrefix</key><array><string>0000000000</string></array>
-            <key>CreationDate</key><date>2026-01-01T00:00:00Z</date>
-            <key>Platform</key><array><string>iOS</string></array>
-            <key>Entitlements</key><dict/>
-            <key>ExpirationDate</key><date>2040-01-01T00:00:00Z</date>
-            <key>Name</key><string>BuildPlaceholder</string>
-            <key>TeamIdentifier</key><array><string>0000000000</string></array>
-            <key>TeamName</key><string>BuildPlaceholder</string>
-            <key>TimeToLive</key><integer>3650</integer>
-            <key>UUID</key><string>00000000-0000-0000-0000-000000000000</string>
-            <key>Version</key><integer>1</integer>
-            </dict></plist>
-            PLIST
+              printf '%s\n' \
+                '<?xml version="1.0" encoding="UTF-8"?>' \
+                '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+                '<plist version="1.0"><dict>' \
+                '<key>AppIDName</key><string>BuildPlaceholder</string>' \
+                '<key>ApplicationIdentifierPrefix</key><array><string>0000000000</string></array>' \
+                '<key>CreationDate</key><date>2026-01-01T00:00:00Z</date>' \
+                '<key>Platform</key><array><string>iOS</string></array>' \
+                '<key>Entitlements</key><dict/>' \
+                '<key>ExpirationDate</key><date>2040-01-01T00:00:00Z</date>' \
+                '<key>Name</key><string>BuildPlaceholder</string>' \
+                '<key>TeamIdentifier</key><array><string>0000000000</string></array>' \
+                '<key>TeamName</key><string>BuildPlaceholder</string>' \
+                '<key>TimeToLive</key><integer>3650</integer>' \
+                '<key>UUID</key><string>00000000-0000-0000-0000-000000000000</string>' \
+                '<key>Version</key><integer>1</integer>' \
+                '</dict></plist>' > "$tmp/profile.plist"
               openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tmp/key.pem" -out "$tmp/cert.pem" \
                 -days 3650 -subj "/CN=BuildPlaceholder" 2>/dev/null
               for out in Signing/app.mobileprovision Signing/ext.mobileprovision; do

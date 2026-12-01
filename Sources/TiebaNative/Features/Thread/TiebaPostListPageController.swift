@@ -166,6 +166,8 @@ class TiebaPostListPageController: UIViewController {
   override func viewSafeAreaInsetsDidChange() {
     super.viewSafeAreaInsetsDidChange()
     applyInsets()
+    let width = TiebaLayout.quantize(list.bounds.width - list.horizontalInset * 2)
+    if width > 0 { driver.updateWidth(width) }
   }
 
   // MARK: - 装配（子类在 viewDidLoad 里调用）
@@ -192,7 +194,7 @@ class TiebaPostListPageController: UIViewController {
       skeletonView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
       skeletonView.topAnchor.constraint(equalTo: view.topAnchor),
       skeletonView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-      pill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+      pill.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
       // Toast.tsx 的 pill 停在 bottom = insets.bottom + pillBottomInset：帖子页必须
       // 让开浮动胶囊（safeAreaBottom − 56），否则提示条会压在底栏上叠成一大块。
       pill.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -pillBottomInset),

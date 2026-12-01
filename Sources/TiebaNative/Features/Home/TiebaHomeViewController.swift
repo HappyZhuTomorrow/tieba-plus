@@ -812,21 +812,35 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
       applyListShift(CGPoint(x: origin.x - last.x, y: origin.y - last.y), isExternal: true)
     }
     lastListWindowOrigin = origin
-    let desiredInset = UIEdgeInsets(top: 8, left: 0, bottom: view.safeAreaInsets.bottom + 20, right: 0)
+    let safeLeft = view.safeAreaInsets.left
+    let safeRight = view.safeAreaInsets.right
+    let desiredInset = UIEdgeInsets(
+      top: 8,
+      left: safeLeft,
+      bottom: view.safeAreaInsets.bottom + 20,
+      right: safeRight
+    )
     if collectionView.contentInset != desiredInset {
       collectionView.contentInset = desiredInset
     }
-    let size = itemSize(for: view.bounds.width)
+    let safeWidth = max(view.bounds.width - safeLeft - safeRight, 0)
+    let size = itemSize(for: safeWidth)
     if layout.itemSize != size {
       layout.itemSize = size
       layout.invalidateLayout()
     }
   }
 
+  override func viewSafeAreaInsetsDidChange() {
+    super.viewSafeAreaInsetsDidChange()
+    updateLayoutMetrics()
+  }
+
   /// 尺寸变化只失效布局：全量 reloadData 会与 diffable dataSource 的快照应用
   /// 打架（每次出现都整屏重载）。
   private func updateLayoutMetrics() {
-    let size = itemSize(for: view.bounds.width)
+    let safeWidth = max(view.bounds.width - view.safeAreaInsets.left - view.safeAreaInsets.right, 0)
+    let size = itemSize(for: safeWidth)
     guard layout.itemSize != size else { return }
     layout.itemSize = size
     layout.invalidateLayout()
@@ -851,7 +865,10 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
     if usesSingleColumnLayout {
       return CGSize(width: available, height: max(62, textHeight + 24))
     }
-    return CGSize(width: max((available - 4) / 2, 0), height: max(58, textHeight + 20))
+    // iPhone Duo 展开内屏 / iPad 宽屏（>= 640pt）自动采用 3 列网格，紧凑外屏保持 2 列。
+    let columns: CGFloat = available >= 640 ? 3 : 2
+    let totalGap = (columns - 1) * 4
+    return CGSize(width: max(floor((available - totalGap) / columns), 0), height: max(58, textHeight + 20))
   }
 
   private func sortedForums() -> [TiebaForumInfo] {

@@ -368,11 +368,13 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
     lastPushSignature = sig
     lastPushAt = now
 
-    let isPad = tabBar?.traitCollection.userInterfaceIdiom == .pad
-    // 二级页压到哪条栈：iPad 压每 tab 独立栈（侧边栏布局，压栈只换内容区）；
-    // 手机压根容器栈——整页盖住 tab 控制器，底栏玻璃 dock 从结构上不可能残留
-    //（iOS 26 的私有 dock 视图对一切视图级修补免疫，见 syncTabChrome 注释）。
-    let targetNav: UINavigationController = isPad ? nav : (shellNav ?? nav)
+    let usesRegularSidebar = tabBar.map {
+      $0.traitCollection.horizontalSizeClass == .regular
+        && $0.traitCollection.verticalSizeClass == .regular
+    } ?? false
+    // 二级页压到哪条栈：iPad 全屏 / iPhone Duo 展开内屏（regular×regular）压每 tab 独立栈；
+    // 紧凑态（手机 / 折叠外屏 / 窄分屏）压根容器栈，避免底栏玻璃 dock 残留。
+    let targetNav: UINavigationController = usesRegularSidebar ? nav : (shellNav ?? nav)
 
     armHero(for: route, target: targetNav)
 
@@ -458,11 +460,9 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
     // 每个 tab 一条自己的栈 ⇒ 切 tab 只换选中的那条，各 tab 保留自己的去处。
     // （单栈时代这里要 pop 回根，否则会停在别的 tab 压出来的页上；分栈后那个
     // 问题不存在了，这也就成了 iPad 的常规交互。）
-    // 手机是单条根容器栈、二级页正压在 tab 控制器上面（见 pushRoute）：切 tab 前
-    // 必须先收掉它，否则底下换了、屏上还是那个二级页（深链切 tab 会走到这里）。
-    if tabBar.traitCollection.userInterfaceIdiom != .pad, let shellNav,
-      shellNav.viewControllers.count > 1
-    {
+    // 若在紧凑态（折叠外屏/手机）压过二级页到 shellNav，即便随后在 iPhone Duo 上展开再切 tab，
+    // 也必须先把 shellNav 收回根屏，避免被旧二级页遮挡。
+    if let shellNav, shellNav.viewControllers.count > 1 {
       MainActor.assumeIsolated {
         _ = shellNav.popToRootViewController(animated: false)
         self.pruneHosts()
@@ -758,7 +758,7 @@ extension TiebaNavigator: UINavigationControllerDelegate {
       tabChromeAtRoot = atRoot
       // 降级：侧边栏（tabBar.sidebar）是 iOS 18 起的形态；17 只有底栏，
       // 没有可折叠的 sidebar，这一段整体跳过。
-      if #available(iOS 18.0, *), tabBar.traitCollection.userInterfaceIdiom == .pad {
+      if #available(iOS 18.0, *), tabBar.mode == .tabSidebar {
         if atRoot {
           tabBar.sidebar.isHidden = sidebarHiddenBeforePush
         } else {

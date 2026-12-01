@@ -130,6 +130,8 @@ final class TiebaExploreFeedViewController: UIViewController, TiebaTabReselectab
   override func viewSafeAreaInsetsDidChange() {
     super.viewSafeAreaInsetsDidChange()
     applyInsets()
+    let width = list.bounds.width - list.horizontalInset * 2
+    if width > 0 { driver.updateWidth(width) }
   }
 
   private func applyInsets() {

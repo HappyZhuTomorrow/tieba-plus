@@ -86,7 +86,7 @@ final class TiebaThreadComposerViewController: UIViewController, UITextViewDeleg
 
   private func buildUI() {
     let tint = TiebaChromeTheme.current.tint
-    let pixel = 1 / max(UIScreen.main.scale, 1)
+    let pixel = 1 / max(traitCollection.displayScale, 1)
     view.backgroundColor = .systemBackground
 
     headerBar.translatesAutoresizingMaskIntoConstraints = false

@@ -221,8 +221,8 @@ final class TiebaChatViewController: UIViewController, TiebaNativeScreen {
 
     NSLayoutConstraint.activate([
       tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-      tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-      tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      tableView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+      tableView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
       tableView.bottomAnchor.constraint(equalTo: composerContainer.topAnchor),
 
       emptyLabel.centerXAnchor.constraint(equalTo: tableView.centerXAnchor),
@@ -235,16 +235,16 @@ final class TiebaChatViewController: UIViewController, TiebaNativeScreen {
       composerHairline.topAnchor.constraint(equalTo: composerContainer.topAnchor),
       composerHairline.leadingAnchor.constraint(equalTo: composerContainer.leadingAnchor),
       composerHairline.trailingAnchor.constraint(equalTo: composerContainer.trailingAnchor),
-      composerHairline.heightAnchor.constraint(equalToConstant: 1 / max(UIScreen.main.scale, 1)),
+      composerHairline.heightAnchor.constraint(equalToConstant: 1 / max(traitCollection.displayScale, 1)),
 
       emoticonStrip.topAnchor.constraint(equalTo: composerHairline.bottomAnchor),
-      emoticonStrip.leadingAnchor.constraint(equalTo: composerContainer.leadingAnchor),
-      emoticonStrip.trailingAnchor.constraint(equalTo: composerContainer.trailingAnchor),
+      emoticonStrip.leadingAnchor.constraint(equalTo: composerContainer.safeAreaLayoutGuide.leadingAnchor),
+      emoticonStrip.trailingAnchor.constraint(equalTo: composerContainer.safeAreaLayoutGuide.trailingAnchor),
       emoHeight,
 
       inputBar.topAnchor.constraint(equalTo: emoticonStrip.bottomAnchor),
-      inputBar.leadingAnchor.constraint(equalTo: composerContainer.leadingAnchor),
-      inputBar.trailingAnchor.constraint(equalTo: composerContainer.trailingAnchor),
+      inputBar.leadingAnchor.constraint(equalTo: composerContainer.safeAreaLayoutGuide.leadingAnchor),
+      inputBar.trailingAnchor.constraint(equalTo: composerContainer.safeAreaLayoutGuide.trailingAnchor),
       inputBar.bottomAnchor.constraint(equalTo: composerContainer.safeAreaLayoutGuide.bottomAnchor),
 
       photoButton.leadingAnchor.constraint(equalTo: inputBar.leadingAnchor, constant: 10),

@@ -7,13 +7,14 @@
 
 import UIKit
 
-/// 布局输入：单一 section；行左缘 = horizontalInset、宽 = itemWidth、高 = heights[i]；
-/// 页头在内容顶、页脚在最后一行之后，两者都随内容滚走（不吸附）且**与行同列**
-///（左缘 = horizontalInset、宽 = itemWidth；页头高按同一宽度测量）。
+/// 布局输入：单一 section；行左缘 = leadingInset（支持 iPhone Duo 横屏/竖向系统栏的
+/// 非对称安全区，对称场景下等于 horizontalInset）、宽 = itemWidth、高 = heights[i]；
+/// 页头在内容顶、页脚在最后一行之后，两者都随内容滚走（不吸附）且**与行同列**。
 struct TiebaRowListLayoutInput: Equatable {
   var heights: [CGFloat] = []
   var itemWidth: CGFloat = 0
   var horizontalInset: CGFloat = 0
+  var leadingInset: CGFloat = 0
   var containerWidth: CGFloat = 0
   var headerHeight: CGFloat = 0
   var footerHeight: CGFloat = 0
@@ -72,6 +73,7 @@ final class TiebaRowListLayout: UICollectionViewLayout {
        previous.heights.count < count,
        previous.itemWidth == input.itemWidth,
        previous.horizontalInset == input.horizontalInset,
+       previous.leadingInset == input.leadingInset,
        previous.headerHeight == input.headerHeight,
        Self.isPrefix(previous.heights, of: heights) {
       reuse = previous.heights.count
@@ -89,7 +91,7 @@ final class TiebaRowListLayout: UICollectionViewLayout {
         forCellWith: IndexPath(item: index, section: 0)
       )
       attributes.frame = CGRect(
-        x: input.horizontalInset,
+        x: input.leadingInset,
         y: y,
         width: input.itemWidth,
         height: heights[index]
@@ -105,7 +107,7 @@ final class TiebaRowListLayout: UICollectionViewLayout {
         with: IndexPath(item: 0, section: 0)
       )
       header.frame = CGRect(
-        x: input.horizontalInset,
+        x: input.leadingInset,
         y: 0,
         width: input.itemWidth,
         height: input.headerHeight
@@ -118,7 +120,7 @@ final class TiebaRowListLayout: UICollectionViewLayout {
         with: IndexPath(item: 0, section: 0)
       )
       footer.frame = CGRect(
-        x: input.horizontalInset,
+        x: input.leadingInset,
         y: itemsBottom,
         width: input.itemWidth,
         height: input.footerHeight

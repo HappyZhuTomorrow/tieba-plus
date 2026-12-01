@@ -281,7 +281,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
       headerHairline.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor),
       headerHairline.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
       headerHairline.bottomAnchor.constraint(equalTo: headerBar.bottomAnchor),
-      headerHairline.heightAnchor.constraint(equalToConstant: 1 / max(UIScreen.main.scale, 1)),
+      headerHairline.heightAnchor.constraint(equalToConstant: 1 / max(traitCollection.displayScale, 1)),
 
       textView.topAnchor.constraint(equalTo: headerBar.bottomAnchor),
       textView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -314,7 +314,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
       toolbarHairline.topAnchor.constraint(equalTo: toolbar.topAnchor),
       toolbarHairline.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor),
       toolbarHairline.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor),
-      toolbarHairline.heightAnchor.constraint(equalToConstant: 1 / max(UIScreen.main.scale, 1)),
+      toolbarHairline.heightAnchor.constraint(equalToConstant: 1 / max(traitCollection.displayScale, 1)),
 
       photoButton.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor, constant: 12),
       photoButton.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),

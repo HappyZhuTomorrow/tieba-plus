@@ -187,6 +187,8 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
   override func viewSafeAreaInsetsDidChange() {
     super.viewSafeAreaInsetsDidChange()
     applyInsets()
+    let columnWidth = list.bounds.width - list.horizontalInset * 2
+    if columnWidth > 0 { driver.updateWidth(columnWidth) }
   }
 
   private func applyInsets() {

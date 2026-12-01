@@ -91,8 +91,12 @@ public final class TiebaMainTabBarController: UITabBarController {
     super.viewDidLoad()
     delegate = self
     applyTheme(theme)
-    // 分屏 / Slide Over 改宽度不会走 viewWillTransition，尺寸类别要单独观察。
-    registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (self: Self, _: UITraitCollection) in
+    // 分屏 / Slide Over / iPhone Duo 折叠展开改尺寸类别不会总是走 viewWillTransition，
+    // 需同时观察水平与垂直 Size Class（展开内屏为 regular×regular，直板机横屏为 regular×compact）。
+    registerForTraitChanges([
+      UITraitHorizontalSizeClass.self,
+      UITraitVerticalSizeClass.self,
+    ]) { (self: Self, _: UITraitCollection) in
       self.configureSidebar()
     }
     // 底栏不发按压手势：底栏项的视图层级不是公开的 UIControl 保证（栏内 hitTest
@@ -137,8 +141,12 @@ public final class TiebaMainTabBarController: UITabBarController {
     // 这里什么都不用配（iPad 在 17 上也是底栏，与手机同形）。
     // 降级：iOS 17 无侧边栏/无 tabSidebar 形态（mode/sidebar 均为 iOS 18+）。
     guard #available(iOS 18.0, *) else { return }
-    let regular = traitCollection.userInterfaceIdiom == .pad
-      && traitCollection.horizontalSizeClass == .regular
+    // 按 Size Class 判定宽屏画布（regular×regular）：
+    // - iPad 全屏 & iPhone Duo 展开内屏（7.6"）均为 regular×regular → 启用 .tabSidebar；
+    // - iPhone Duo 折叠外屏（compact×regular）、iPad 窄分屏、以及直板 iPhone 横屏（regular×compact）
+    //   均保持 .tabBar（iOS 27.1 上系统会在外屏/横屏自动切换为竖向侧栏条）。
+    let regular = traitCollection.horizontalSizeClass == .regular
+      && traitCollection.verticalSizeClass == .regular
     // 只在真要换形态时写 mode：赋值会重建 tab 模型，把侧边栏里刚拖好的顺序
     // （以及系统的自定义状态）一起打回默认——每次出现/旋转都写就是我们这边
     // "编辑保存后顺序不变"的原因。

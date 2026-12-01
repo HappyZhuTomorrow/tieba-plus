@@ -118,10 +118,12 @@ public final class TiebaKindListContentView: UIView {
   public var entranceAnimationEnabled: Bool = true
 
   /// 行左右内缩（= RN contentContainerStyle.paddingHorizontal）。声明值只是**下限**：
-  /// 容器宽超出 TiebaLayout.maxContentWidth 时多出的宽度平分到左右、整列居中；读回值即
-  /// 生效值（行宽契约 = 列表宽 − 2×本值，host 在布局趟读到的必须是新列宽）。
+  /// 在左右非对称安全区（如 iPhone Duo 横屏/竖向系统栏、外屏镜头避让）之内，
+  /// 若可用宽度超出 TiebaLayout.maxContentWidth，多出的宽度平分到左右、整列居中。
+  /// 读回值为 `(leadingInset + trailingInset) / 2`，使所有调用方沿用的
+  /// `list.bounds.width - list.horizontalInset * 2` 恒等于实际内容列宽 `itemWidth`。
   public var horizontalInset: CGFloat {
-    get { TiebaLayout.columnInset(for: bounds.width, minimum: declaredHorizontalInset) }
+    get { (leadingInset + trailingInset) / 2 }
     set {
       guard newValue != declaredHorizontalInset else { return }
       declaredHorizontalInset = newValue
@@ -129,6 +131,18 @@ public final class TiebaKindListContentView: UIView {
       // CA commit，所以宿主在布局趟读到的必然是新列宽。
       geometryInvalidations.invalidate()
     }
+  }
+
+  /// 左缘实际内缩（含左侧安全区 + 居中留白；对称安全区下等于 horizontalInset）。
+  public var leadingInset: CGFloat {
+    let available = max(bounds.width - safeAreaInsets.left - safeAreaInsets.right, 0)
+    return safeAreaInsets.left + TiebaLayout.columnInset(for: available, minimum: declaredHorizontalInset)
+  }
+
+  /// 右缘实际内缩（含右侧安全区 + 居中留白）。
+  public var trailingInset: CGFloat {
+    let available = max(bounds.width - safeAreaInsets.left - safeAreaInsets.right, 0)
+    return safeAreaInsets.right + TiebaLayout.columnInset(for: available, minimum: declaredHorizontalInset)
   }
 
   /// 内缩下限（调用方声明值；生效值见 horizontalInset 的 getter）。
@@ -567,6 +581,7 @@ public final class TiebaKindListContentView: UIView {
   private var reachEndArmed = true
   private var lastVisibleRange: (start: Int, end: Int)?
   private var lastLaidOutSize: CGSize = .zero
+  private var lastSafeHorizontalInsets: (left: CGFloat, right: CGFloat) = (0, 0)
   private var entrancePending = false
   private var entrancePlayed = false
   /// 首个布局趟的清标志已排程（entrancePending 的边界判定，见 endEntranceBatch）。
@@ -908,7 +923,7 @@ public final class TiebaKindListContentView: UIView {
     // 重跑（量化口径见 TiebaLayout）。
     if bounds.size != lastLaidOutSize {
       lastLaidOutSize = bounds.size
-      // 尺寸变化（旋转/分屏）同样入队：入队本身唤醒主队列，下一轮 runloop 立刻失效，
+      // 尺寸变化（旋转/分屏/iPhone Duo 折叠展开）同样入队：入队本身唤醒主队列，下一轮 runloop 立刻失效，
       // 仍落在显示刷新前的那次 commit——不会把新行宽拖到下一次无关事件。
       // （紧随其后的 reapplyPageIfNeeded → setPage 的强失效与它合并成同一次。）
       geometryInvalidations.invalidate()
@@ -918,6 +933,17 @@ public final class TiebaKindListContentView: UIView {
     }
     // 内容不足一屏时也要触发触底（首帧即 onEndReached 同语义）。
     updateReachEnd()
+  }
+
+  public override func safeAreaInsetsDidChange() {
+    super.safeAreaInsetsDidChange()
+    let current = (left: safeAreaInsets.left, right: safeAreaInsets.right)
+    guard current.left != lastSafeHorizontalInsets.left
+      || current.right != lastSafeHorizontalInsets.right
+    else { return }
+    lastSafeHorizontalInsets = current
+    geometryInvalidations.invalidate()
+    reapplyPageIfNeeded()
   }
 
   public override func didMoveToWindow() {
@@ -1268,6 +1294,7 @@ public final class TiebaKindListContentView: UIView {
     input.heights = frameHeights(width: width, count: count)
     input.itemWidth = width
     input.horizontalInset = horizontalInset
+    input.leadingInset = leadingInset
     input.containerWidth = containerWidth
     // 页头在内容顶（随内容滚走，不吸附）；内白由滚动视图 contentInset.top 承担。
     // 页头按内容列宽测量（与 TiebaRowListLayout 落帧的宽同源），画的宽度就是量的宽度。

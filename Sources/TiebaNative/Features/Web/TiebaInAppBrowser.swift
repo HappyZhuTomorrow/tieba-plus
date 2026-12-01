@@ -99,11 +99,11 @@ enum TiebaInAppBrowser {
       let active = Session(continuation: continuation)
       session = active
       safari.delegate = active
-      if UIDevice.current.userInterfaceIdiom == .pad {
-        // iPad：popover 呈现模式（presentationStyle=popover，或系统自适应选中 popover）
-        // 缺少 sourceView/sourceRect 会直接崩 present（旧包同样处理）。
-        safari.popoverPresentationController?.sourceView = presenter.view
-        safari.popoverPresentationController?.sourceRect = CGRect(
+      if let popover = safari.popoverPresentationController {
+        // iPad 与 iPhone Duo 展开内屏在自适应 popover 呈现时若缺少 sourceView/sourceRect 会崩溃，
+        // 统一按 popoverPresentationController 存在性配置，不再硬编码 userInterfaceIdiom == .pad。
+        popover.sourceView = presenter.view
+        popover.sourceRect = CGRect(
           x: presenter.view?.bounds.midX ?? 0,
           y: presenter.view?.bounds.maxY ?? 0,
           width: 0,

@@ -47,11 +47,9 @@ permissions:
 jobs:
   build:
     name: Build
-    # macOS 26 自带 Xcode 26.x。如需固定版本可加：
-    #   - uses: maxim-lobanov/setup-xcode@v1
-    #     with:
-    #       xcode-version: '26.2.0'
-    runs-on: macos-26
+    # 使用 GitHub 官方 Apple Silicon xcode-27 runner（macOS 27 + Xcode 27.x / iOS 27.1+ SDK），
+    # 确保产物链接 iOS 27.1+ SDK 以启用 iPhone Duo 原生全屏展开与竖向系统栏。
+    runs-on: xcode-27
     timeout-minutes: 120
     # 并发键放在 job 级：同一 ref 的构建串行，不会互相取消。
     concurrency:
@@ -63,9 +61,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Show toolchain
+      - name: Select latest Xcode 27.x & show toolchain
         run: |
+          ls -d /Applications/Xcode*.app || true
+          best_xcode="$(ls -d /Applications/Xcode_27*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)"
+          if [ -n "$best_xcode" ] && [ -d "$best_xcode/Contents/Developer" ]; then
+            sudo xcode-select -s "$best_xcode/Contents/Developer"
+          fi
+          xcode-select -p
           xcodebuild -version
+          xcodebuild -showsdks
           swift --version
 
       # Bazel 磁盘/仓库缓存：命中后整包十几秒（冷编约 100 s）。
@@ -164,23 +169,22 @@ jobs:
 
       - name: Package IPA
         run: |
-          # 文件名：填了 tag 就用 tag 作版本号（v2.1.1 → TiebaLite-v2.1.1.ipa），没填按 commit 命名。
+          # 文件名：填了 tag 就用 tag 作版本号（v2.2.0-plus.3 → TiebaPlus-v2.2.0-plus.3-unsigned.ipa），没填按 commit 命名。
           tag="${{ inputs.tag_name || github.ref_name }}"
           case "$tag" in
-            v*) base="TiebaLite-$tag" ;;
-            *)  base="TiebaLite-unsigned-$(echo "${GITHUB_SHA}" | cut -c1-7)" ;;
+            v*) base="TiebaPlus-$tag-unsigned" ;;
+            *)  base="TiebaPlus-unsigned-$(echo "${GITHUB_SHA}" | cut -c1-7)" ;;
           esac
           echo "IPA_NAME=${base}.ipa" >> "$GITHUB_ENV"
           mkdir -p build/Payload
           unzip -q bazel-bin/AppStripped.ipa -d build
-          # 原先这里有一道 python 隐私消毒（等长替换产物内嵌的构建机绝对路径，RN/Hermes
-          # 时代留下：Hermes 字节码不受编译期 -ffile-prefix-map 约束）。2026-10-07 实测
-          # CI 产物与本地未消毒产物里 /Users/... 与 bazel 临时路径均为 **0 处**，Hermes 早已
-          # 不存在 ⇒ 这一步（及其脚本）删除；产物自检仍在下一步做最低系统版本核对。
           ( cd build && zip -qry "$(basename "${base}.ipa")" Payload )
           unzip -l "build/${base}.ipa" | head -20
-          # 产物自检：APP 的最低系统版本必须是 17.0（合一后只有一种 IPA）
-          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" build/Payload/*.app/Info.plist
+          # 产物自检：核对最低系统版本、显示名与实际链接的 iOS SDK（iPhone Duo 需 iphoneos27.1+）
+          for key in CFBundleDisplayName CFBundleShortVersionString CFBundleVersion MinimumOSVersion DTSDKName DTXcode; do
+            printf "%s = " "$key"
+            /usr/libexec/PlistBuddy -c "Print :$key" build/Payload/*.app/Info.plist || true
+          done
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

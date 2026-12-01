@@ -129,6 +129,9 @@ nonisolated enum TiebaFeedRowLayout {
   static let contentIndent: CGFloat = avatarSize + avatarGap // 54
   static let contentColumnGap: CGFloat = 6
   static let contentColumnTopOffset: CGFloat = -6
+  /// 正文与头像左对齐（flushContent == true）时，标题/摘要/图片排在 44pt 头像正下方，
+  /// 不能沿用旧版缩进排版的 -6pt 上提偏移（会直接压进圆形头像底边 6pt）；与头像右侧间距对齐取 10pt。
+  static let flushContentTopGap: CGFloat = 10
   /// 折叠前先显示的行数（标题最多 2 行 + 摘要其余行 = 2 + 3）。
   /// 上调过一轮（6 → 10 → 5）：原值是 6（摘要 4 行），但用户报「显示字数太少」的真实原因是
   /// 段落截断档把正文塌成一行（见 makeAttributed）；修好之后按用户口径「摘要顶多两三行」定在
@@ -546,13 +549,19 @@ nonisolated enum TiebaFeedRowLayout {
     }
 
     // ── 内容列（顺序与 TweetCard contentCol 子节点一致：正文 → 媒体 → 引用 → chip → 操作栏）──
-    // 两行头部（AX 放大字号 / 搜索卡）时，名字行与元信息行实际只排到
-    // stackedContentHeight，而 headerHeight 取 max(avatarSize, …) 可能比它高：
-    // 直接按 headerHeight 落正文会让标题压到「发帖于…」行上（issue #16 反馈
-    // 「完全没有间隔」）。显式从头部实际排布高度之下起排；单行头部保持原公式。
-    var cursor = stacksHeaderForAccessibility
-      ? headerTop + stackedContentHeight + 8
-      : headerTop + headerHeight + contentColumnTopOffset
+    // 1) 两行头部（AX 放大字号 / 搜索卡）：从 max(avatarSize, stackedContentHeight) 之下留 8pt，
+    //    既不压到第二行「发帖于…」，也不会压进 44pt 头像底边；
+    // 2) 正文与头像左对齐（flushContent == true）：标题/摘要/图片直接在头像正下方，
+    //    不能沿用缩进档的 contentColumnTopOffset (-6pt)，改为头像底部留 flushContentTopGap (10pt)；
+    // 3) 旧版缩进排版（flushContent == false）：正文在头像右侧 54pt 处，保持 -6pt 紧凑上提。
+    var cursor: CGFloat
+    if stacksHeaderForAccessibility {
+      cursor = headerTop + max(headerHeight, stackedContentHeight) + 8
+    } else if blocks.flushContent {
+      cursor = headerTop + headerHeight + flushContentTopGap
+    } else {
+      cursor = headerTop + headerHeight + contentColumnTopOffset
+    }
     var placedAny = false
     func nextChildY() -> CGFloat {
       if placedAny { cursor += contentColumnGap }

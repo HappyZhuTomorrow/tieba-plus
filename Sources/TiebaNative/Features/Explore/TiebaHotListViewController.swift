@@ -10,6 +10,8 @@ final class TiebaHotListViewController: UIViewController, TiebaTabReselectable {
   /// 供发现页 chrome 收缩的只读滚动位置。
   private(set) var chromeScrollOffsetY: CGFloat = 0
   var onChromeScrollChange: ((CGFloat) -> Void)?
+  /// 宽屏左右分栏（TiebaExploreSplitViewController）回调：返回 true 表示已在右侧打开，不再整页压栈。
+  var onOpenThread: ((_ threadId: String, _ postId: String?, _ forumName: String?, _ forumId: String?) -> Bool)?
   private var needsTopAnchorAfterRefresh = false
   private var topAnchorGeneration = 0
 
@@ -325,9 +327,20 @@ final class TiebaHotListViewController: UIViewController, TiebaTabReselectable {
 
   private func openThread(_ index: Int) {
     guard threads.indices.contains(index) else { return }
-    let id = TiebaSimpleRowParser.string(threads[index].row["id"]) ?? ""
+    let row = threads[index].row
+    let id = TiebaSimpleRowParser.string(row["id"]) ?? ""
     guard !id.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
+    let forumName = TiebaFeedRowFallback.resolve(row).name
+    let forumId = TiebaSimpleRowParser.string(row["forumId"]) ?? ""
+    if onOpenThread?(
+      id,
+      nil,
+      forumName.isEmpty ? nil : forumName,
+      forumId.isEmpty ? nil : forumId
+    ) == true {
+      return
+    }
     TiebaNavigator.shared.navigate(.thread(id: id))
   }
 

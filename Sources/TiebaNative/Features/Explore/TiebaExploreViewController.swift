@@ -16,6 +16,8 @@ final class TiebaExploreViewController: UIViewController, TiebaTabReselectable, 
   private var compactHeaderConstraints: [NSLayoutConstraint] = []
   private var accessibilityHeaderConstraints: [NSLayoutConstraint] = []
   private var headerTraitRegistration: UITraitChangeRegistration?
+  /// 宽屏左右分栏（TiebaExploreSplitViewController）回调：推荐 / 关注 / 热榜三段统一经此透传。
+  var onOpenThread: ((_ threadId: String, _ postId: String?, _ forumName: String?, _ forumId: String?) -> Bool)?
 
   override func viewDidLoad() {
     super.viewDidLoad()
@@ -215,6 +217,12 @@ final class TiebaExploreViewController: UIViewController, TiebaTabReselectable, 
   }
 
   private func configureChromeReporting() {
+    let forwardOpenThread: (String, String?, String?, String?) -> Bool = { [weak self] tid, pid, forumName, forumId in
+      self?.onOpenThread?(tid, pid, forumName, forumId) ?? false
+    }
+    personalized.onOpenThread = forwardOpenThread
+    concern.onOpenThread = forwardOpenThread
+    hot.onOpenThread = forwardOpenThread
     personalized.onChromeScrollChange = { [weak self] offsetY in
       self?.handleChildScroll(offsetY)
     }

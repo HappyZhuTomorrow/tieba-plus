@@ -23,6 +23,8 @@ final class TiebaExploreFeedViewController: UIViewController, TiebaTabReselectab
   /// 供发现页 chrome 收缩的只读滚动位置；更新只做一次标量赋值与阈值通知。
   private(set) var chromeScrollOffsetY: CGFloat = 0
   var onChromeScrollChange: ((CGFloat) -> Void)?
+  /// 宽屏左右分栏（TiebaExploreSplitViewController）回调：返回 true 表示已在右侧打开，不再整页压栈。
+  var onOpenThread: ((_ threadId: String, _ postId: String?, _ forumName: String?, _ forumId: String?) -> Bool)?
   private var needsTopAnchorAfterRefresh = false
   private var topAnchorGeneration = 0
   private weak var observedListScrollView: UIScrollView?
@@ -591,6 +593,7 @@ final class TiebaExploreFeedViewController: UIViewController, TiebaTabReselectab
       // 转发引用卡 → 原帖；老数据缺 tid 退回整卡进帖。
       if let quoteId = TiebaFeedRowInteraction.quotedThreadId(in: thread) {
         TiebaSceneHaptics.fire("press")
+        if onOpenThread?(quoteId, nil, nil, nil) == true { return }
         TiebaNavigator.shared.navigate(.thread(id: quoteId))
       } else {
         openThread(thread)
@@ -674,6 +677,16 @@ final class TiebaExploreFeedViewController: UIViewController, TiebaTabReselectab
     let target = resolvedThreadTarget(thread)
     guard !target.threadId.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
+    let forumName = value(thread, "forumName")
+    let forumId = value(thread, "forumId")
+    if onOpenThread?(
+      target.threadId,
+      target.replyPostId,
+      forumName.isEmpty ? nil : forumName,
+      forumId.isEmpty ? nil : forumId
+    ) == true {
+      return
+    }
     TiebaNavigator.shared.navigate(.thread(id: target.threadId, postId: target.replyPostId))
   }
 

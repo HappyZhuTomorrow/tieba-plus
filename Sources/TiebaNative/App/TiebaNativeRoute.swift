@@ -138,9 +138,10 @@ public enum TiebaNativeRouteTable {
     // 我的 tab 根屏（原 src/app/(tabs)/profile.tsx）：用户卡片 + 设置表单。
     case .profile:
       return TiebaMyViewController()
-    // 发现 tab 根屏（原 src/app/(tabs)/explore.tsx）：分段 + 推荐/关注/热榜三段。
+    // 发现 tab 根屏（原 src/app/(tabs)/explore.tsx）：分段 + 推荐/关注/热榜三段；
+    // 宽屏（iPhone Duo 展开内屏 / iPad）点开帖子自动左右分栏。
     case .explore:
-      return TiebaExploreViewController()
+      return TiebaExploreSplitViewController()
     // 搜索（原 src/app/search/index.tsx）：系统搜索栏 + 贴吧人三桶 + 历史。
     case .search(let keyword):
       return TiebaSearchViewController(initialKeyword: keyword)

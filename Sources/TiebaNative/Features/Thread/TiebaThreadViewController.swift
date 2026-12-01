@@ -10,8 +10,10 @@ import UIKit
 final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeScreen {
   var screenTitle: String? { nil }
   var screenRightBarItems: [UIBarButtonItem]? { forumBarItems() }
-  /// 作为右侧分栏嵌入贴吧页时注入：删帖等收尾动作直接关闭右侧分栏而非退出整个贴吧。
+  /// 作为右侧分栏嵌入贴吧页/动态页时注入：删帖等收尾动作直接关闭右侧分栏而非退出整个主页面。
   var onCloseEmbedded: (() -> Void)?
+  /// 帖子首包落地后回传所属吧名与吧 ID（供动态页分栏右侧顶栏胶囊同步）。
+  var onForumInfoResolved: ((_ forumName: String, _ forumId: String) -> Void)?
 
   private let threadId: String
   /// 进帖定位锚点（回复 pid）。带锚点取页失败时会清空重试一次（见 reload），
@@ -421,6 +423,9 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
       palette: list.palette.base
     )
     recordVisitIfNeeded()
+    if let resolvedName = thread?.forumName, !resolvedName.isEmpty {
+      onForumInfoResolved?(resolvedName, thread?.forumId ?? "")
+    }
     tiebaRouteHost?.syncNativeScreenChrome()
     #if DEBUG
     if ProcessInfo.processInfo.environment["TIEBA_UI_OPEN_SUBPOSTS"] == "1",

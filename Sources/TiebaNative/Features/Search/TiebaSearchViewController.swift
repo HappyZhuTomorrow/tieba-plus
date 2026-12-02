@@ -28,6 +28,12 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
   private lazy var searchBarBox = TiebaSearchFieldBox()
   private let dockSearchController: UISearchController?
   private var searchBar: UISearchBar { dockSearchController?.searchBar ?? searchBarBox.searchBar }
+  private var hasBottomScopes: Bool {
+    if #available(iOS 26.0, *) {
+      return dockSearchController != nil && UIDevice.current.userInterfaceIdiom == .phone
+    }
+    return false
+  }
   private let segmented = UISegmentedControl(items: Tab.allCases.map(\.title))
   private let sortButton = UIButton(type: .system)
   private let sortRow = UIView()
@@ -41,7 +47,7 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
   /// 回到系统内在高度。不给展开态写死常量，免得跟着系统尺寸变。
   private lazy var segmentCollapsed = segmented.heightAnchor.constraint(equalToConstant: 0)
   private lazy var sortTop = sortRow.topAnchor.constraint(
-    equalTo: segmented.bottomAnchor,
+    equalTo: hasBottomScopes ? view.safeAreaLayoutGuide.topAnchor : segmented.bottomAnchor,
     constant: 2
   )
   private lazy var sortHeight = sortRow.heightAnchor.constraint(equalToConstant: 34)
@@ -124,10 +130,25 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
       view.addSubview(subview)
     }
     sortButton.translatesAutoresizingMaskIntoConstraints = false
+    let contentBottom: NSLayoutYAxisAnchor
+    if hasBottomScopes {
+      // 键盘收起时跟随 Dock 安全区，展开时在系统搜索框上方留出一行。
+      let keyboard = view.keyboardLayoutGuide
+      keyboard.usesBottomSafeArea = false
+      let aboveDock = segmented.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6)
+      aboveDock.priority = .defaultHigh
+      NSLayoutConstraint.activate([
+        aboveDock,
+        segmented.bottomAnchor.constraint(lessThanOrEqualTo: keyboard.topAnchor, constant: -64),
+      ])
+      contentBottom = segmented.topAnchor
+    } else {
+      segmentTop.isActive = true
+      contentBottom = view.bottomAnchor
+    }
     NSLayoutConstraint.activate([
       segmented.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
       segmented.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-      segmentTop,
       sortRow.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       sortRow.trailingAnchor.constraint(equalTo: view.trailingAnchor),
       sortTop,
@@ -137,15 +158,15 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
       historyView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       historyView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
       historyView.topAnchor.constraint(equalTo: sortRow.bottomAnchor),
-      historyView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      historyView.bottomAnchor.constraint(equalTo: contentBottom),
       list.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       list.trailingAnchor.constraint(equalTo: view.trailingAnchor),
       list.topAnchor.constraint(equalTo: sortRow.bottomAnchor),
-      list.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      list.bottomAnchor.constraint(equalTo: contentBottom),
       stateView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       stateView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
       stateView.topAnchor.constraint(equalTo: sortRow.bottomAnchor),
-      stateView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      stateView.bottomAnchor.constraint(equalTo: contentBottom),
       pill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
       pill.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
       pill.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, multiplier: 0.82),
@@ -193,7 +214,7 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
     } else {
       pendingWidth = width
     }
-    list.contentInsetBottom = view.safeAreaInsets.bottom + 16
+    list.contentInsetBottom = (hasBottomScopes ? 0 : view.safeAreaInsets.bottom) + 16
   }
 
   // MARK: - 顶部控件
@@ -212,9 +233,10 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
       host.definesPresentationContext = true
       dockSearchController.obscuresBackgroundDuringPresentation = false
       dockSearchController.hidesNavigationBarDuringPresentation = false
-      dockSearchController.scopeBarActivation = .onSearchActivation
-      searchBar.scopeButtonTitles = Tab.allCases.map(\.title)
-      searchBar.selectedScopeButtonIndex = activeTab.rawValue
+      if !hasBottomScopes {
+        dockSearchController.scopeBarActivation = .onSearchActivation
+        searchBar.scopeButtonTitles = Tab.allCases.map(\.title)
+      }
       host.navigationItem.hidesSearchBarWhenScrolling = false
       if #available(iOS 26.0, *) {
         host.navigationItem.searchBarPlacementAllowsExternalIntegration = true
@@ -261,7 +283,7 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
     // 聚焦就进历史/建议区（含"搜索后再点搜索框改词"，输入中的联想词才有地方显示）；
     // 收起键盘（commit / 滚动列表）立刻回到结果列表。
     let showHistory = showingSuggestions
-    let showSegment = dockSearchController == nil && hasSearched
+    let showSegment = hasBottomScopes || (dockSearchController == nil && hasSearched)
     let showSort = !showHistory && activeTab == .thread
     segmented.isHidden = !showSegment
     sortRow.isHidden = !showSort
@@ -835,7 +857,8 @@ extension TiebaSearchViewController: UISearchBarDelegate {
       isLoading = false
       hasMore = false
       activeTab = .thread
-      searchBar.selectedScopeButtonIndex = activeTab.rawValue
+      segmented.selectedSegmentIndex = activeTab.rawValue
+      if !hasBottomScopes { searchBar.selectedScopeButtonIndex = activeTab.rawValue }
       remoteSuggestions = []
       refreshHistory()
       updateChrome()

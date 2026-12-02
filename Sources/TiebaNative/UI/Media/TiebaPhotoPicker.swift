@@ -109,6 +109,13 @@ final class TiebaMultiPhotoPickerDelegate: NSObject, PHPickerViewControllerDeleg
     picker.dismiss(animated: true)
     guard let completion else { return }
     self.completion = nil
+    Self.loadImages(results, completion: completion)
+  }
+
+  static func loadImages(
+    _ results: [PHPickerResult],
+    completion: @escaping @MainActor @Sendable (Result<[String], Error>) -> Void
+  ) {
     guard !results.isEmpty else {
       DispatchQueue.main.async { completion(.success([])) }
       return

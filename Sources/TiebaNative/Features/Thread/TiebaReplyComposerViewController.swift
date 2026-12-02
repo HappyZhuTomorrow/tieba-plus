@@ -2,6 +2,7 @@
 // 草稿自动保存以及百度风控验证码弹窗承接）。
 import Nuke
 import NukeExtensions
+import PhotosUI
 import UIKit
 import WebKit
 
@@ -78,33 +79,23 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
   private let target: TiebaReplyComposerTarget
   private let onSubmitted: (TiebaThreadActionAPI.ReplyResult) -> Void
 
-  private let headerBar = UIView()
-  private let cancelButton = UIButton(type: .system)
-  private let titleLabel = UILabel()
+  private let card = UIView()
   private let sendButton = UIButton(type: .system)
   private let spinner = UIActivityIndicatorView(style: .medium)
-  private let headerHairline = UIView()
-
   private let textView = UITextView()
   private let placeholderLabel = UILabel()
+  private var textHeight: NSLayoutConstraint?
   private let statusLabel = UILabel()
-
   private let attachmentStrip = TiebaComposerAttachmentStripView()
-  private var attachmentHeightConstraint: NSLayoutConstraint?
-
   private let emoticonStrip = TiebaComposerEmoticonStripView()
-  private var emoticonHeightConstraint: NSLayoutConstraint?
-  private var showsEmoticons = false
-
-  private let toolbar = UIView()
-  private let toolbarHairline = UIView()
   private let photoButton = UIButton(type: .system)
   private let emoticonButton = UIButton(type: .system)
   private let countLabel = UILabel()
-  private var toolbarBottomConstraint: NSLayoutConstraint?
-
+  private var photoPanel: TiebaReplyPhotoPanel?
   private var selectedImageUris: [String] = []
+  private var isImportingPhotos = false
   private var isSubmitting = false
+  private var didSubmit = false
 
   init(
     target: TiebaReplyComposerTarget,
@@ -113,13 +104,8 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     self.target = target
     self.onSubmitted = onSubmitted
     super.init(nibName: nil, bundle: nil)
-    modalPresentationStyle = .pageSheet
-    if let sheet = sheetPresentationController {
-      sheet.detents = [.medium(), .large()]
-      sheet.selectedDetentIdentifier = .medium
-      sheet.prefersGrabberVisible = true
-      sheet.preferredCornerRadius = 28
-    }
+    modalPresentationStyle = .overFullScreen
+    modalTransitionStyle = .crossDissolve
   }
 
   @available(*, unavailable)
@@ -129,233 +115,191 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     super.viewDidLoad()
     buildUI()
     restoreDraft()
-    observeKeyboard()
     updateSendState()
   }
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
-    textView.becomeFirstResponder()
+    if photoPanel == nil { textView.becomeFirstResponder() }
   }
 
   override func viewWillDisappear(_ animated: Bool) {
     super.viewWillDisappear(animated)
-    saveDraftIfNeeded()
+    if !didSubmit { saveDraftIfNeeded() }
   }
 
   // MARK: - UI
 
   private func buildUI() {
     let tint = TiebaChromeTheme.current.tint
-    view.backgroundColor = .systemBackground
+    view.backgroundColor = .clear
 
-    headerBar.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(headerBar)
+    let backdrop = UIControl()
+    backdrop.backgroundColor = UIColor.black.withAlphaComponent(0.16)
+    backdrop.addTarget(self, action: #selector(handleBackdrop), for: .touchUpInside)
+    backdrop.isAccessibilityElement = false
+    backdrop.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(backdrop)
 
-    cancelButton.setTitle("取消", for: .normal)
-    cancelButton.titleLabel?.font = .systemFont(ofSize: 16, weight: .regular)
-    cancelButton.tintColor = .secondaryLabel
-    cancelButton.addTarget(self, action: #selector(handleCancel), for: .touchUpInside)
+    card.translatesAutoresizingMaskIntoConstraints = false
+    card.backgroundColor = .secondarySystemGroupedBackground
+    card.layer.cornerRadius = 22
+    card.layer.cornerCurve = .continuous
+    card.clipsToBounds = true
+    view.addSubview(card)
 
-    titleLabel.text = target.headerTitle
-    titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
-    titleLabel.textColor = .label
-    titleLabel.textAlignment = .center
-    titleLabel.lineBreakMode = .byTruncatingTail
+    let title = UILabel()
+    title.text = target.headerTitle
+    title.font = .preferredFont(forTextStyle: .footnote)
+    title.adjustsFontForContentSizeCategory = true
+    title.textColor = .secondaryLabel
+    title.lineBreakMode = .byTruncatingTail
+    let cancel = UIButton(type: .system)
+    configureIcon(cancel, symbol: "xmark", label: "取消回复", action: #selector(handleCancel))
+    cancel.tintColor = .secondaryLabel
+    let header = UIStackView(arrangedSubviews: [title, cancel])
+    header.alignment = .center
+    header.isLayoutMarginsRelativeArrangement = true
+    header.directionalLayoutMargins = .init(top: 0, leading: 16, bottom: 0, trailing: 2)
 
-    var sendConfig = UIButton.Configuration.filled()
-    sendConfig.title = "发送"
-    sendConfig.cornerStyle = .capsule
-    sendConfig.baseBackgroundColor = tint
-    sendConfig.baseForegroundColor = .white
-    sendConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
-    sendButton.configuration = sendConfig
-    sendButton.addTarget(self, action: #selector(handleSend), for: .touchUpInside)
-
-    spinner.hidesWhenStopped = true
-    headerHairline.backgroundColor = .separator
-
-    for subview in [cancelButton, titleLabel, sendButton, spinner, headerHairline] as [UIView] {
-      subview.translatesAutoresizingMaskIntoConstraints = false
-      headerBar.addSubview(subview)
-    }
-
-    textView.translatesAutoresizingMaskIntoConstraints = false
-    textView.font = .systemFont(ofSize: 16, weight: .regular)
+    textView.font = .preferredFont(forTextStyle: .body)
+    textView.adjustsFontForContentSizeCategory = true
     textView.textColor = .label
     textView.backgroundColor = .clear
-    textView.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+    textView.textContainerInset = UIEdgeInsets(top: 4, left: 11, bottom: 4, right: 11)
+    textView.accessibilityLabel = "回复内容"
     textView.delegate = self
-    textView.alwaysBounceVertical = true
-    view.addSubview(textView)
 
-    placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
     placeholderLabel.text = target.placeholderText
-    placeholderLabel.font = .systemFont(ofSize: 16, weight: .regular)
+    placeholderLabel.font = textView.font
+    placeholderLabel.adjustsFontForContentSizeCategory = true
     placeholderLabel.textColor = .placeholderText
-    placeholderLabel.numberOfLines = 2
+    placeholderLabel.lineBreakMode = .byTruncatingTail
+    placeholderLabel.isAccessibilityElement = false
+    placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
     textView.addSubview(placeholderLabel)
 
-    statusLabel.translatesAutoresizingMaskIntoConstraints = false
-    statusLabel.font = .systemFont(ofSize: 12, weight: .medium)
-    statusLabel.textColor = .secondaryLabel
-    statusLabel.isHidden = true
-    view.addSubview(statusLabel)
-
-    attachmentStrip.translatesAutoresizingMaskIntoConstraints = false
+    attachmentStrip.isHidden = true
     attachmentStrip.onRemove = { [weak self] index in
       guard let self, self.selectedImageUris.indices.contains(index) else { return }
       self.selectedImageUris.remove(at: index)
       self.syncAttachments()
       self.updateSendState()
     }
-    view.addSubview(attachmentStrip)
-
-    emoticonStrip.translatesAutoresizingMaskIntoConstraints = false
     emoticonStrip.isHidden = true
-    emoticonStrip.onSelect = { [weak self] name in
-      self?.insertEmoticon(name: name)
-    }
-    view.addSubview(emoticonStrip)
+    emoticonStrip.onSelect = { [weak self] in self?.insertEmoticon(name: $0) }
+    statusLabel.isHidden = true
+    statusLabel.font = .preferredFont(forTextStyle: .caption1)
+    statusLabel.textColor = .secondaryLabel
+    statusLabel.textAlignment = .center
 
-    toolbar.translatesAutoresizingMaskIntoConstraints = false
-    toolbar.backgroundColor = .secondarySystemBackground
-    view.addSubview(toolbar)
-
-    toolbarHairline.translatesAutoresizingMaskIntoConstraints = false
-    toolbarHairline.backgroundColor = .separator
-    toolbar.addSubview(toolbarHairline)
-
-    photoButton.translatesAutoresizingMaskIntoConstraints = false
-    photoButton.setImage(
-      UIImage(systemName: "photo.on.rectangle.angled", withConfiguration: UIImage.SymbolConfiguration(pointSize: 19, weight: .regular)),
-      for: .normal
-    )
+    configureIcon(photoButton, symbol: "photo.on.rectangle", label: "添加图片", action: #selector(handlePickImages))
+    configureIcon(emoticonButton, symbol: "face.smiling", label: "贴吧表情", action: #selector(handleToggleEmoticons))
     photoButton.tintColor = tint
-    photoButton.accessibilityLabel = "添加图片"
-    photoButton.addTarget(self, action: #selector(handlePickImages), for: .touchUpInside)
-    toolbar.addSubview(photoButton)
-
-    emoticonButton.translatesAutoresizingMaskIntoConstraints = false
-    emoticonButton.setImage(
-      UIImage(systemName: "face.smiling", withConfiguration: UIImage.SymbolConfiguration(pointSize: 19, weight: .regular)),
-      for: .normal
-    )
     emoticonButton.tintColor = tint
-    emoticonButton.accessibilityLabel = "贴吧表情"
-    emoticonButton.addTarget(self, action: #selector(handleToggleEmoticons), for: .touchUpInside)
-    toolbar.addSubview(emoticonButton)
-
-    countLabel.translatesAutoresizingMaskIntoConstraints = false
-    countLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    countLabel.font = .preferredFont(forTextStyle: .caption2)
     countLabel.textColor = .secondaryLabel
-    toolbar.addSubview(countLabel)
+    countLabel.textAlignment = .right
+    countLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-    let attachHeight = attachmentStrip.heightAnchor.constraint(equalToConstant: 0)
-    attachmentHeightConstraint = attachHeight
-    let emoHeight = emoticonStrip.heightAnchor.constraint(equalToConstant: 0)
-    emoticonHeightConstraint = emoHeight
-    let bottom = toolbar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
-    toolbarBottomConstraint = bottom
+    configureIcon(sendButton, symbol: "arrow.up.circle.fill", label: "发送回复", action: #selector(handleSend))
+    sendButton.setPreferredSymbolConfiguration(.init(pointSize: 29, weight: .semibold), forImageIn: .normal)
+    sendButton.tintColor = tint
+    spinner.hidesWhenStopped = true
 
+    let toolbar = UIStackView(arrangedSubviews: [photoButton, emoticonButton, countLabel, sendButton])
+    toolbar.alignment = .center
+    toolbar.spacing = 2
+    toolbar.isLayoutMarginsRelativeArrangement = true
+    toolbar.directionalLayoutMargins = .init(top: 0, leading: 6, bottom: 2, trailing: 6)
+    toolbar.translatesAutoresizingMaskIntoConstraints = false
+    card.addSubview(toolbar)
+    spinner.translatesAutoresizingMaskIntoConstraints = false
+    toolbar.addSubview(spinner)
+
+    // 竖屏时卡片随内容自适应。横屏键盘或超大字号挤压空间时，正文区可以整体滚动。
+    let body = UIScrollView()
+    body.translatesAutoresizingMaskIntoConstraints = false
+    body.contentInsetAdjustmentBehavior = .never
+    card.addSubview(body)
+    let stack = UIStackView(arrangedSubviews: [header, attachmentStrip, textView, statusLabel, emoticonStrip])
+    stack.axis = .vertical
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    body.addSubview(stack)
+    let fitHeight = body.heightAnchor.constraint(equalTo: stack.heightAnchor)
+    fitHeight.priority = .defaultHigh
+    let editorHeight = textView.heightAnchor.constraint(equalToConstant: 34)
+    textHeight = editorHeight
+    let attachmentHeight = attachmentStrip.heightAnchor.constraint(equalToConstant: 76)
+    let emoticonHeight = emoticonStrip.heightAnchor.constraint(equalToConstant: 52)
+    for height in [attachmentHeight, emoticonHeight] { height.priority = .init(999) }
+    let safe = view.safeAreaLayoutGuide
     NSLayoutConstraint.activate([
-      headerBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
-      headerBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-      headerBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      headerBar.heightAnchor.constraint(equalToConstant: 48),
-
-      cancelButton.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 16),
-      cancelButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
-
-      sendButton.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor, constant: -16),
-      sendButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
-
+      backdrop.topAnchor.constraint(equalTo: view.topAnchor),
+      backdrop.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+      backdrop.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      backdrop.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      card.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 8),
+      card.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -8),
+      card.topAnchor.constraint(greaterThanOrEqualTo: safe.topAnchor, constant: 4),
+      card.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -6),
+      body.topAnchor.constraint(equalTo: card.topAnchor),
+      body.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+      body.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+      body.bottomAnchor.constraint(equalTo: toolbar.topAnchor),
+      stack.topAnchor.constraint(equalTo: body.contentLayoutGuide.topAnchor),
+      stack.bottomAnchor.constraint(equalTo: body.contentLayoutGuide.bottomAnchor),
+      stack.leadingAnchor.constraint(equalTo: body.contentLayoutGuide.leadingAnchor),
+      stack.trailingAnchor.constraint(equalTo: body.contentLayoutGuide.trailingAnchor),
+      stack.widthAnchor.constraint(equalTo: body.frameLayoutGuide.widthAnchor),
+      fitHeight, editorHeight, attachmentHeight, emoticonHeight,
+      placeholderLabel.leadingAnchor.constraint(equalTo: textView.frameLayoutGuide.leadingAnchor, constant: 16),
+      placeholderLabel.trailingAnchor.constraint(equalTo: textView.frameLayoutGuide.trailingAnchor, constant: -16),
+      placeholderLabel.topAnchor.constraint(equalTo: textView.topAnchor, constant: 4),
+      toolbar.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+      toolbar.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+      toolbar.bottomAnchor.constraint(equalTo: card.bottomAnchor),
       spinner.centerXAnchor.constraint(equalTo: sendButton.centerXAnchor),
       spinner.centerYAnchor.constraint(equalTo: sendButton.centerYAnchor),
-
-      titleLabel.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
-      titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: cancelButton.trailingAnchor, constant: 12),
-      titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: sendButton.leadingAnchor, constant: -12),
-      titleLabel.centerXAnchor.constraint(equalTo: headerBar.centerXAnchor),
-
-      headerHairline.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor),
-      headerHairline.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
-      headerHairline.bottomAnchor.constraint(equalTo: headerBar.bottomAnchor),
-      headerHairline.heightAnchor.constraint(equalToConstant: 1 / max(traitCollection.displayScale, 1)),
-
-      textView.topAnchor.constraint(equalTo: headerBar.bottomAnchor),
-      textView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-      textView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      textView.bottomAnchor.constraint(equalTo: statusLabel.topAnchor, constant: -4),
-
-      placeholderLabel.topAnchor.constraint(equalTo: textView.topAnchor, constant: 12),
-      placeholderLabel.leadingAnchor.constraint(equalTo: textView.leadingAnchor, constant: 17),
-      placeholderLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -17),
-
-      statusLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-      statusLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-      statusLabel.bottomAnchor.constraint(equalTo: attachmentStrip.topAnchor, constant: -4),
-
-      attachmentStrip.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-      attachmentStrip.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      attachmentStrip.bottomAnchor.constraint(equalTo: emoticonStrip.topAnchor),
-      attachHeight,
-
-      emoticonStrip.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-      emoticonStrip.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      emoticonStrip.bottomAnchor.constraint(equalTo: toolbar.topAnchor),
-      emoHeight,
-
-      toolbar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-      toolbar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      toolbar.heightAnchor.constraint(equalToConstant: 44),
-      bottom,
-
-      toolbarHairline.topAnchor.constraint(equalTo: toolbar.topAnchor),
-      toolbarHairline.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor),
-      toolbarHairline.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor),
-      toolbarHairline.heightAnchor.constraint(equalToConstant: 1 / max(traitCollection.displayScale, 1)),
-
-      photoButton.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor, constant: 12),
-      photoButton.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
-      photoButton.widthAnchor.constraint(equalToConstant: 40),
-      photoButton.heightAnchor.constraint(equalToConstant: 40),
-
-      emoticonButton.leadingAnchor.constraint(equalTo: photoButton.trailingAnchor, constant: 6),
-      emoticonButton.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
-      emoticonButton.widthAnchor.constraint(equalToConstant: 40),
-      emoticonButton.heightAnchor.constraint(equalToConstant: 40),
-
-      countLabel.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor, constant: -16),
-      countLabel.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
     ])
   }
 
-  private func observeKeyboard() {
-    NotificationCenter.default.addObserver(
-      self,
-      selector: #selector(handleKeyboardFrame(_:)),
-      name: UIResponder.keyboardWillChangeFrameNotification,
-      object: nil
-    )
+  private func configureIcon(_ button: UIButton, symbol: String, label: String, action: Selector) {
+    button.setImage(UIImage(systemName: symbol), for: .normal)
+    button.accessibilityLabel = label
+    button.addTarget(self, action: action, for: .touchUpInside)
+    NSLayoutConstraint.activate([
+      button.widthAnchor.constraint(equalToConstant: 44),
+      button.heightAnchor.constraint(equalToConstant: 44),
+    ])
   }
 
-  @objc private func handleKeyboardFrame(_ notification: Notification) {
-    guard let info = notification.userInfo,
-          let endFrame = (info[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
-    else { return }
-    let localFrame = view.convert(endFrame, from: nil)
-    let overlap = max(0, view.bounds.maxY - localFrame.minY - view.safeAreaInsets.bottom)
-    let duration = (info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
-    toolbarBottomConstraint?.constant = -overlap
-    UIView.animate(withDuration: duration) {
-      self.view.layoutIfNeeded()
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    updateTextHeight()
+  }
+
+  private func updateTextHeight() {
+    guard let textHeight, textView.bounds.width > 0, let font = textView.font else { return }
+    let padding = textView.textContainerInset.top + textView.textContainerInset.bottom
+    let measured = textView.sizeThatFits(CGSize(width: textView.bounds.width, height: .greatestFiniteMagnitude)).height
+    let height = ceil(min(max(font.lineHeight + padding, measured), font.lineHeight * 5 + padding))
+    guard textHeight.constant != height else { return }
+    textHeight.constant = height
+  }
+
+  @objc private func handleBackdrop() {
+    if photoPanel != nil {
+      closePhotoPanel()
+    } else if !isSubmitting {
+      handleCancel()
     }
   }
 
   // MARK: - 交互
 
   func textViewDidChange(_ textView: UITextView) {
+    updateTextHeight()
     updateSendState()
   }
 
@@ -364,17 +308,16 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     placeholderLabel.isHidden = !text.isEmpty
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     let hasPayload = !trimmed.isEmpty || !selectedImageUris.isEmpty
-    sendButton.isEnabled = hasPayload && !isSubmitting
-    sendButton.alpha = isSubmitting ? 0 : (hasPayload ? 1 : 0.45)
-    photoButton.isEnabled = !isSubmitting && selectedImageUris.count < target.maxImageCount
+    sendButton.isEnabled = hasPayload && !isSubmitting && !isImportingPhotos
+    sendButton.alpha = isSubmitting ? 0 : (sendButton.isEnabled ? 1 : 0.45)
+    photoButton.isEnabled = !isSubmitting && !isImportingPhotos && selectedImageUris.count < target.maxImageCount
     emoticonButton.isEnabled = !isSubmitting
     countLabel.text = "\(text.count) 字" + (selectedImageUris.isEmpty ? "" : " · \(selectedImageUris.count) 图")
   }
 
   private func syncAttachments() {
     attachmentStrip.setUris(selectedImageUris)
-    attachmentHeightConstraint?.constant = selectedImageUris.isEmpty ? 0 : 76
-    UIView.animate(withDuration: 0.2) { self.view.layoutIfNeeded() }
+    attachmentStrip.isHidden = selectedImageUris.isEmpty
   }
 
   private func insertEmoticon(name: String) {
@@ -390,28 +333,55 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
 
   @objc private func handleToggleEmoticons() {
     TiebaSceneHaptics.fire("toggle")
-    showsEmoticons.toggle()
-    emoticonStrip.isHidden = !showsEmoticons
-    emoticonHeightConstraint?.constant = showsEmoticons ? 52 : 0
-    UIView.animate(withDuration: 0.2) { self.view.layoutIfNeeded() }
+    emoticonStrip.isHidden.toggle()
+    emoticonButton.isSelected = !emoticonStrip.isHidden
   }
 
   @objc private func handlePickImages() {
     let remaining = target.maxImageCount - selectedImageUris.count
-    guard remaining > 0 else { return }
+    guard photoPanel == nil, remaining > 0, !isImportingPhotos, !isSubmitting else { return }
     TiebaSceneHaptics.fire("press")
-    TiebaPhotoPicker.presentMultipleImages(maxCount: remaining, from: self) { [weak self] result in
+    let panel = TiebaReplyPhotoPanel(limit: remaining) { [weak self] results in
       guard let self else { return }
-      switch result {
-      case .success(let uris):
-        guard !uris.isEmpty else { return }
-        self.selectedImageUris.append(contentsOf: uris.prefix(remaining))
-        self.syncAttachments()
+      self.closePhotoPanel()
+      guard !results.isEmpty else { return }
+      self.isImportingPhotos = true
+      self.setStatus("正在读取图片…")
+      self.updateSendState()
+      TiebaMultiPhotoPickerDelegate.loadImages(results) { [weak self] result in
+        guard let self else { return }
+        self.isImportingPhotos = false
+        self.setStatus(nil)
+        switch result {
+        case .success(let uris):
+          self.selectedImageUris.append(contentsOf: uris.prefix(self.target.maxImageCount - self.selectedImageUris.count))
+          self.syncAttachments()
+        case .failure(let error):
+          if self.view.window != nil { self.showErrorAlert(error.localizedDescription) }
+        }
         self.updateSendState()
-      case .failure(let error):
-        self.showErrorAlert(error.localizedDescription)
       }
     }
+    photoPanel = panel
+    textView.resignFirstResponder()
+    card.isHidden = true
+    addChild(panel)
+    panel.view.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(panel.view)
+    // 半屏外的区域保留给帖子和关闭手势。展开后使用同一张照片网格。
+    panel.attach(to: view)
+    panel.didMove(toParent: self)
+    UIAccessibility.post(notification: .screenChanged, argument: panel.view)
+  }
+
+  private func closePhotoPanel() {
+    guard let panel = photoPanel else { return }
+    panel.willMove(toParent: nil)
+    panel.view.removeFromSuperview()
+    panel.removeFromParent()
+    photoPanel = nil
+    card.isHidden = false
+    textView.becomeFirstResponder()
   }
 
   @objc private func handleSend() {
@@ -424,7 +394,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     vcodeType: String?,
     uploadedMarkups: [String]?
   ) {
-    guard !isSubmitting else { return }
+    guard !isSubmitting, !isImportingPhotos else { return }
     let rawText = (textView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     guard !rawText.isEmpty || !selectedImageUris.isEmpty else { return }
 
@@ -479,6 +449,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
             vcodeType: vcodeType
           )
         }
+        didSubmit = true
         clearDraft()
         setStatus(nil)
         spinner.stopAnimating()

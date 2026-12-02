@@ -36,7 +36,7 @@ struct TiebaPostRowPlanInputs {
 }
 
 struct TiebaPostRowPlan {
-  /// 同一套模型/测量器承载三种不同阅读语义：帖子页 hero、固定父楼摘要、conversation 回复。
+  /// 同一套模型/测量器承载三种不同阅读语义：帖子页 hero、楼中楼的层主正文、conversation 回复。
   enum Role: Equatable {
     case hero
     case context
@@ -73,8 +73,6 @@ struct TiebaPostRowPlan {
   /// 正文 / 楼中楼的行距因子（TextNode 的 lineSpacing；见 TiebaTextLineMetrics）。测量与绘制共用这两个值。
   var contentLineSpacing: CGFloat = 0
   var subPostLineSpacing: CGFloat = 0
-  /// 正文最多行数：固定父楼摘要为 0 以外的有限行，hero/回复为 0（不限）。
-  var contentMaxLines: Int = 0
   var blockedTipFrame: CGRect?
   var imagesFrame: CGRect?
   var imageItemFrames: [CGRect] = []
@@ -155,7 +153,6 @@ struct TiebaPostRowPlan {
     } else {
       contentX
     }
-    contentMaxLines = isContext ? 2 : 0
     // 正文/楼中楼的行距因子：TextNode 不读段落样式的 minimumLineHeight，只能按「基准字体 + 目标行高」反推
     //（唯一换算在 TiebaTextLineMetrics）。字号/行高与 buildContent 同源：主贴 15pt/22pt、楼中楼 14pt/20pt，都乘字号缩放。
     let textScale = CGFloat(inputs.fontScale)
@@ -501,7 +498,7 @@ struct TiebaPostRowPlan {
       let layout = TiebaPostRowText.measureBodyLayout(
         text,
         width: contentW,
-        maxLines: contentMaxLines,
+        maxLines: 0,
         lineSpacing: contentLineSpacing
       )
       contentLayout = layout
@@ -511,35 +508,7 @@ struct TiebaPostRowPlan {
       gap = blockGap
     }
 
-    // ── 图片块（固定父楼只留一条紧凑上下文缩略带；hero / 回复沿用原媒体节奏）──
-    // 开了多图网格时父楼也走网格：设置是全局口径，唯独父楼还是横排会很割裂。
-    if isContext, inputs.images.isEmpty == false, inputs.imagesGrid == false {
-      flushGap()
-      let side: CGFloat = 64
-      let spacing: CGFloat = 6
-      if inputs.imagesHidden {
-        imagePlaceholderFrames = [
-          CGRect(x: contentX, y: y, width: contentW, height: 40)
-        ]
-        imagesFrame = CGRect(x: contentX, y: y, width: contentW, height: 40)
-        y += 40
-      } else {
-        var x: CGFloat = 0
-        for image in inputs.images.prefix(4) {
-          let itemWidth = min(max(side * CGFloat(image.aspect), 56), 96)
-          imageItemFrames.append(CGRect(x: x, y: 0, width: itemWidth, height: side))
-          x += itemWidth + spacing
-        }
-        imagesFrame = CGRect(
-          x: contentX,
-          y: y,
-          width: min(max(x - spacing, 1), contentW),
-          height: side
-        )
-        y += side
-      }
-      gap = blockGap
-    } else if inputs.imagesHidden, inputs.images.isEmpty == false {
+    if inputs.imagesHidden, inputs.images.isEmpty == false {
       flushGap()
       let count = min(inputs.images.count, TiebaPostRowLayout.maxImages)
       let rowHeight: CGFloat = 40

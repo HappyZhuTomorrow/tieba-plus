@@ -1,6 +1,6 @@
-// 帖子行视图（thread/[id] 的 hero + conversation 回复，以及楼中楼固定父卡）与其内嵌媒体。
+// 帖子行视图（thread/[id] 的 hero + conversation 回复，以及楼中楼的层主评论）与其内嵌媒体。
 //
-// 同一个视图按 plan.role 呈现三种阅读语义：hero 编辑式主贴、context 固定上下文摘要、
+// 同一个视图按 plan.role 呈现三种阅读语义：hero 编辑式主贴、context 层主正文、
 // reply 头像列 + body 列 + 线程竖线。行高仍由 TiebaPostRowMetrics 预先算好，
 // 本视图只按 model.plan 摆 frame（测多少画多少），不在滚动中做实时布局/材质。
 // 交互自管（点赞/菜单/头像/楼中楼/图片），只把语义动作经 onEvent 外传；
@@ -92,7 +92,7 @@ final class TiebaPostRowView: UIView {
   private let blockedTipView = UIView()
   private let blockedTipLabel = UILabel()
   private let blockedTipIcon = UIImageView()
-  private let imageScrollView = UIScrollView()
+  private let imageScrollView = TiebaPostImageStrip()
   // TiebaGIFImageView：GIF 档由 TiebaGIFPlayer 逐帧渲染，静态档当普通 UIImageView 用。
   private var imageViews: [TiebaGIFImageView] = []
   private var imagePlaceholderViews: [TiebaPostPlaceholderView] = []
@@ -321,7 +321,7 @@ final class TiebaPostRowView: UIView {
       textNode.frame = frame
       assignedText = model.contentText
       textNode.lineSpacing = plan.contentLineSpacing
-      textNode.maximumNumberOfLines = plan.contentMaxLines
+      textNode.maximumNumberOfLines = 0
       textNode.attributedText = model.contentText
       // 测量期已有一份完整 CoreText layout：宽度/文本一致就只贴结果，滚动中不再重排。
       if let layout = model.plan.contentLayout,
@@ -766,20 +766,14 @@ final class TiebaPostRowView: UIView {
       return
     }
     imageScrollView.frame = frame
-    // Issue #5：网格模式下这块不再是"横向带"，而是一张固定格子表——必须关掉自身滚动，
-    // 否则在 cell 里上下拖图会先被这个内嵌滚动视图吃掉手势（外层列表不动，
-    // 用户以为卡住了）。横排保持可滑。
-    imageScrollView.isScrollEnabled = !plan.imagesGrid
-    // 网格是不可滚的固定格子表：内容偏移必须归零，否则从横排切过来会带着
-    // 上一次的偏移，看着像整块被裁掉一截。
-    if plan.imagesGrid, imageScrollView.contentOffset != .zero {
+    // 只有超宽的横排图片接收横向拖动。单图和网格上的纵向拖动直接交给列表。
+    let contentWidth = plan.imagesGrid ? frame.width : (plan.imageItemFrames.last?.maxX ?? frame.width)
+    imageScrollView.contentSize = CGSize(width: contentWidth, height: frame.height)
+    imageScrollView.isScrollEnabled = contentWidth > frame.width
+    if !imageScrollView.isScrollEnabled && imageScrollView.contentOffset != .zero {
       imageScrollView.contentOffset = .zero
     }
-    // 挂载上限：网格与固定父楼一样，以**计划里实际排出来的格数**为准
-    //（网格自己把上限收到 6，见 TiebaPostRowPlan）。
-    let mountedCap = (plan.role == .context || plan.imagesGrid)
-      ? max(plan.imageItemFrames.count, 1)
-      : TiebaPostRowLayout.maxImages
+    let mountedCap = plan.imageItemFrames.count
     let shownCount = min(model.images.count, mountedCap)
     while imageViews.count > shownCount {
       let view = imageViews.removeLast()
@@ -855,10 +849,6 @@ final class TiebaPostRowView: UIView {
       }
       view.alpha = model.preferences.isNight && model.preferences.imageDarkenWhenNight ? 0.6 : 1
     }
-    imageScrollView.contentSize = plan.imagesGrid
-      ? CGSize(width: frame.width, height: frame.height)
-      : CGSize(width: (plan.imageItemFrames.last?.maxX ?? frame.width), height: frame.height)
-    // 超出挂载上限时的 +N 角标（末图右下角）；固定父楼只挂 4 格，计数也按 4 格算。
     if model.images.count > mountedCap, let lastFrame = plan.imageItemFrames.last {
       imageBadge.text = "+\(model.images.count - mountedCap)"
       imageBadge.isHidden = false
@@ -1780,5 +1770,15 @@ enum TiebaViewHosts {
       responder = current.next
     }
     return nil
+  }
+}
+
+private final class TiebaPostImageStrip: UIScrollView {
+  override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    if gestureRecognizer === panGestureRecognizer {
+      let velocity = panGestureRecognizer.velocity(in: self)
+      guard abs(velocity.x) > abs(velocity.y) else { return false }
+    }
+    return super.gestureRecognizerShouldBegin(gestureRecognizer)
   }
 }

@@ -38,11 +38,13 @@ on:
         required: false
         default: ''
   push:
+    branches:
+      - main
     tags:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -168,9 +170,11 @@ jobs:
           bazel build //:AppStripped --config=ci --config="$mode"
 
       - name: Package IPA
+        env:
+          PACKAGE_REF: ${{ inputs.tag_name || github.ref_name }}
         run: |
           # 文件名：填了 tag 就用 tag 作版本号（v2.2.0-plus.3 → TiebaPlus-v2.2.0-plus.3-unsigned.ipa），没填按 commit 命名。
-          tag="${{ inputs.tag_name || github.ref_name }}"
+          tag="$PACKAGE_REF"
           case "$tag" in
             v*) base="TiebaPlus-$tag-unsigned" ;;
             *)  base="TiebaPlus-unsigned-$(echo "${GITHUB_SHA}" | cut -c1-7)" ;;
@@ -229,6 +233,8 @@ jobs:
   # 构建产物出来后发 Release，挂上那一个 IPA。
   # 只在"手动触发且填了 tag_name"或"push 了 v* tag"时执行。
   release:
+    permissions:
+      contents: write
     needs: build
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.tag_name != '') ||

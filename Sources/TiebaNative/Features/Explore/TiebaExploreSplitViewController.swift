@@ -27,7 +27,6 @@ final class TiebaExploreSplitViewController: UIViewController, TiebaTabReselecta
   private let leftContainer = UIView()
   private let dividerView = UIView()
   private let detailContainer = UIView()
-  private let cardTransition = TiebaSplitCardTransition()
   private let detailContentHost = UIView()
   private let pill = TiebaPhotoBrowserPillView()
 
@@ -323,9 +322,7 @@ final class TiebaExploreSplitViewController: UIViewController, TiebaTabReselecta
   private func openActiveForum() {
     guard !activeForumName.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
-    TiebaNavigator.shared.navigate(
-      .forum(name: activeForumName, forumId: activeForumId), from: { [weak self] in self?.forumButton }
-    )
+    TiebaNavigator.shared.navigate(.forum(name: activeForumName, forumId: activeForumId))
   }
 
   // MARK: - 布局
@@ -383,6 +380,7 @@ final class TiebaExploreSplitViewController: UIViewController, TiebaTabReselecta
       return true
     }
 
+    let wasEmpty = detailVC == nil
     let next = TiebaThreadViewController(
       threadId: id,
       postId: postId,
@@ -398,19 +396,69 @@ final class TiebaExploreSplitViewController: UIViewController, TiebaTabReselecta
       self.updateForumChip(name: resolvedName, forumId: resolvedId)
     }
 
-    cardTransition.open(detailContainer, in: view, from: TiebaCardTransition.selection) {
-      if let previous = detailVC { detach(previous) }
-      activeThreadKey = key
-      detailVC = next
-      isDetailExpanded = false
-      updateForumChip(name: forumName, forumId: forumId)
-      updateExpandButtonState()
-      syncSplitToggleButton()
+    let previous = detailVC
+    activeThreadKey = key
+    detailVC = next
+    isDetailExpanded = false
+    updateForumChip(name: forumName, forumId: forumId)
+    updateExpandButtonState()
+    syncSplitToggleButton()
+
+    if wasEmpty {
+      embed(next, in: detailContentHost)
+      let bounds = view.bounds
+      let leftWidth = round(min(max(bounds.width * 0.42, 310), 420))
+      let detailWidth = max(bounds.width - leftWidth, 0)
+      detailContainer.frame = CGRect(x: bounds.width, y: 0, width: detailWidth, height: bounds.height)
+      detailContainer.alpha = 0
+      detailContainer.isHidden = false
+      dividerView.frame = CGRect(
+        x: bounds.width,
+        y: 0,
+        width: 1 / max(traitCollection.displayScale, 1),
+        height: bounds.height
+      )
+      dividerView.alpha = 0
+      dividerView.isHidden = false
+      detailContainer.layoutIfNeeded()
+
+      let apply = {
+        self.layoutPanes()
+        self.detailContainer.alpha = 1
+        self.dividerView.alpha = 1
+        self.leftContainer.layoutIfNeeded()
+        self.detailContainer.layoutIfNeeded()
+      }
+      if UIAccessibility.isReduceMotionEnabled {
+        apply()
+      } else {
+        UIView.animate(
+          withDuration: 0.30,
+          delay: 0,
+          usingSpringWithDamping: 0.92,
+          initialSpringVelocity: 0,
+          options: [.allowUserInteraction, .beginFromCurrentState],
+          animations: apply,
+          completion: { _ in
+            self.leftContainer.setNeedsLayout()
+            self.leftContainer.layoutIfNeeded()
+          }
+        )
+      }
+    } else {
+      if let previous {
+        detach(previous)
+      }
       embed(next, in: detailContentHost)
       layoutPanes()
-      leftContainer.layoutIfNeeded()
-      detailContainer.layoutIfNeeded()
+      if !UIAccessibility.isReduceMotionEnabled {
+        next.view.alpha = 0
+        UIView.animate(withDuration: 0.16, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+          next.view.alpha = 1
+        }
+      }
     }
+
     detailContainer.bringSubviewToFront(detailHeaderBar)
     TiebaChrome.markChromeDirty()
     return true
@@ -451,19 +499,50 @@ final class TiebaExploreSplitViewController: UIViewController, TiebaTabReselecta
   private func closeDetail(animated: Bool) {
     guard let current = detailVC else { return }
     TiebaSceneHaptics.fire("press")
-    cardTransition.close(detailContainer, in: view, animated: animated && canShowSplit) {
-      activeThreadKey = nil
-      activeForumName = ""
-      activeForumId = ""
-      detailVC = nil
-      isDetailExpanded = false
-      syncSplitToggleButton()
-      detach(current)
-      forumButton.isHidden = true
-      layoutPanes()
-      leftContainer.layoutIfNeeded()
+    activeThreadKey = nil
+    activeForumName = ""
+    activeForumId = ""
+    detailVC = nil
+    isDetailExpanded = false
+    syncSplitToggleButton()
+
+    let finish = {
+      self.detach(current)
+      guard self.detailVC == nil else { return }
+      self.detailContainer.alpha = 1
+      self.dividerView.alpha = 1
+      self.forumButton.isHidden = true
+      self.layoutPanes()
+      self.leftContainer.layoutIfNeeded()
+      TiebaChrome.markChromeDirty()
     }
-    TiebaChrome.markChromeDirty()
+
+    if animated, !UIAccessibility.isReduceMotionEnabled, canShowSplit {
+      let bounds = view.bounds
+      UIView.animate(
+        withDuration: 0.25,
+        delay: 0,
+        usingSpringWithDamping: 0.94,
+        initialSpringVelocity: 0,
+        options: [.allowUserInteraction, .beginFromCurrentState],
+        animations: {
+          self.leftContainer.isHidden = false
+          self.leftContainer.frame = bounds
+          self.dividerView.alpha = 0
+          self.detailContainer.frame = CGRect(
+            x: bounds.width,
+            y: 0,
+            width: self.detailContainer.bounds.width,
+            height: bounds.height
+          )
+          self.detailContainer.alpha = 0
+          self.leftContainer.layoutIfNeeded()
+        },
+        completion: { _ in finish() }
+      )
+    } else {
+      finish()
+    }
   }
 
   override var keyCommands: [UIKeyCommand]? {

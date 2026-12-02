@@ -24,7 +24,6 @@ final class TiebaForumSplitViewController: UIViewController, TiebaNativeScreen {
   private let forumContainer = UIView()
   private let dividerView = UIView()
   private let detailContainer = UIView()
-  private let cardTransition = TiebaSplitCardTransition()
   private let pill = TiebaPhotoBrowserPillView()
 
   private var traitRegistration: UITraitChangeRegistration?
@@ -264,6 +263,7 @@ final class TiebaForumSplitViewController: UIViewController, TiebaNativeScreen {
       return true
     }
 
+    let wasEmpty = detailVC == nil
     let next = TiebaThreadViewController(
       threadId: id,
       postId: nil,
@@ -274,16 +274,66 @@ final class TiebaForumSplitViewController: UIViewController, TiebaNativeScreen {
       self?.closeDetail(animated: true, refreshForum: true)
     }
 
-    cardTransition.open(detailContainer, in: view, from: TiebaCardTransition.selection) {
-      if let previous = detailVC { detach(previous) }
-      activeThreadId = id
-      detailVC = next
-      isDetailExpanded = false
+    let previous = detailVC
+    activeThreadId = id
+    detailVC = next
+    isDetailExpanded = false
+
+    if wasEmpty {
+      embed(next, in: detailContainer)
+      let bounds = view.bounds
+      let leftWidth = round(min(max(bounds.width * 0.42, 310), 420))
+      let detailWidth = max(bounds.width - leftWidth, 0)
+      detailContainer.frame = CGRect(x: bounds.width, y: 0, width: detailWidth, height: bounds.height)
+      detailContainer.alpha = 0
+      detailContainer.isHidden = false
+      dividerView.frame = CGRect(
+        x: bounds.width,
+        y: 0,
+        width: 1 / max(traitCollection.displayScale, 1),
+        height: bounds.height
+      )
+      dividerView.alpha = 0
+      dividerView.isHidden = false
+      detailContainer.layoutIfNeeded()
+
+      let apply = {
+        self.layoutPanes()
+        self.detailContainer.alpha = 1
+        self.dividerView.alpha = 1
+        self.forumContainer.layoutIfNeeded()
+        self.detailContainer.layoutIfNeeded()
+      }
+      if UIAccessibility.isReduceMotionEnabled {
+        apply()
+      } else {
+        UIView.animate(
+          withDuration: 0.30,
+          delay: 0,
+          usingSpringWithDamping: 0.92,
+          initialSpringVelocity: 0,
+          options: [.allowUserInteraction, .beginFromCurrentState],
+          animations: apply,
+          completion: { _ in
+            self.forumContainer.setNeedsLayout()
+            self.forumContainer.layoutIfNeeded()
+          }
+        )
+      }
+    } else {
+      if let previous {
+        detach(previous)
+      }
       embed(next, in: detailContainer)
       layoutPanes()
-      forumContainer.layoutIfNeeded()
-      detailContainer.layoutIfNeeded()
+      if !UIAccessibility.isReduceMotionEnabled {
+        next.view.alpha = 0
+        UIView.animate(withDuration: 0.16, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+          next.view.alpha = 1
+        }
+      }
     }
+
     tiebaRouteHost?.syncNativeScreenChrome()
     TiebaChrome.markChromeDirty()
     return true
@@ -324,17 +374,50 @@ final class TiebaForumSplitViewController: UIViewController, TiebaNativeScreen {
   private func closeDetail(animated: Bool, refreshForum: Bool = false) {
     guard let current = detailVC else { return }
     TiebaSceneHaptics.fire("press")
-    cardTransition.close(detailContainer, in: view, animated: animated && canShowSplit) {
-      activeThreadId = nil
-      detailVC = nil
-      isDetailExpanded = false
-      detach(current)
-      layoutPanes()
-      forumContainer.layoutIfNeeded()
+    activeThreadId = nil
+    detailVC = nil
+    isDetailExpanded = false
+
+    let finish = {
+      self.detach(current)
+      guard self.detailVC == nil else { return }
+      self.detailContainer.alpha = 1
+      self.dividerView.alpha = 1
+      self.layoutPanes()
+      self.forumContainer.layoutIfNeeded()
+      self.tiebaRouteHost?.syncNativeScreenChrome()
+      TiebaChrome.markChromeDirty()
+      if refreshForum {
+        self.forumVC.refreshAfterExternalDelete()
+      }
     }
-    tiebaRouteHost?.syncNativeScreenChrome()
-    TiebaChrome.markChromeDirty()
-    if refreshForum { forumVC.refreshAfterExternalDelete() }
+
+    if animated, !UIAccessibility.isReduceMotionEnabled, canShowSplit {
+      let bounds = view.bounds
+      UIView.animate(
+        withDuration: 0.25,
+        delay: 0,
+        usingSpringWithDamping: 0.94,
+        initialSpringVelocity: 0,
+        options: [.allowUserInteraction, .beginFromCurrentState],
+        animations: {
+          self.forumContainer.isHidden = false
+          self.forumContainer.frame = bounds
+          self.dividerView.alpha = 0
+          self.detailContainer.frame = CGRect(
+            x: bounds.width,
+            y: 0,
+            width: self.detailContainer.bounds.width,
+            height: bounds.height
+          )
+          self.detailContainer.alpha = 0
+          self.forumContainer.layoutIfNeeded()
+        },
+        completion: { _ in finish() }
+      )
+    } else {
+      finish()
+    }
   }
 
   override var keyCommands: [UIKeyCommand]? {

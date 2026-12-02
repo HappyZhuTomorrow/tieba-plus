@@ -508,7 +508,12 @@ final class TiebaMessageListViewController: UIViewController, TiebaNotifications
     // postId 空 = 只进主帖（原 ?postId= 查询串的类型化等价）。
     TiebaNavigator.shared.navigate(
       .thread(id: item.threadId, postId: item.postId.isEmpty ? nil : item.postId),
-      from: list.threadCardSource(at: index)
+      from: { [weak self] in
+        guard let self, let current = self.visibleItems.firstIndex(where: {
+          $0.id == item.id && $0.createTime == item.createTime
+        }) else { return nil }
+        return self.list.visibleThreadCard(at: current)
+      }
     )
   }
 

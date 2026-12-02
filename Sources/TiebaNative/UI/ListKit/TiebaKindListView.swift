@@ -1407,6 +1407,13 @@ public final class TiebaKindListContentView: UIView {
   }
 
   /// 关闭详情时重新查找可见卡片，避免收藏、刷新或复用后缩回另一行。
+  func visibleThreadCard(at index: Int) -> UIView? {
+    let path = IndexPath(item: index, section: 0)
+    guard collectionView.indexPathsForVisibleItems.contains(path),
+          let cell = collectionView.cellForItem(at: path) else { return nil }
+    return (cell as? TiebaKindListFeedCell)?.transitionCard ?? cell.contentView
+  }
+
   func threadCardSource(at index: Int) -> TiebaThreadCardSource {
     let path = IndexPath(item: index, section: 0)
     let cell = collectionView.cellForItem(at: path) as? TiebaKindListFeedCell
@@ -1415,15 +1422,14 @@ public final class TiebaKindListContentView: UIView {
     return { [weak self] in
       guard let self else { return nil }
       let visible = self.collectionView.indexPathsForVisibleItems
-      func matches(_ path: IndexPath) -> Bool {
-        if let identity, self.contentIdentity(at: path.item) == identity { return true }
+      func sameThread(_ path: IndexPath) -> Bool {
         guard let threadID, !threadID.isEmpty,
               let feed = self.collectionView.cellForItem(at: path) as? TiebaKindListFeedCell else { return false }
         return feed.displayedThreadID == threadID
       }
-      guard let match = (visible.contains(path) && matches(path) ? path : visible.first(where: matches)),
-            let cell = self.collectionView.cellForItem(at: match) else { return nil }
-      return (cell as? TiebaKindListFeedCell)?.transitionCard ?? cell.contentView
+      let exact = identity.flatMap { id in visible.first { self.contentIdentity(at: $0.item) == id } }
+      let match = exact ?? (visible.contains(path) && sameThread(path) ? path : visible.first(where: sameThread))
+      return match.flatMap { self.visibleThreadCard(at: $0.item) }
     }
   }
 

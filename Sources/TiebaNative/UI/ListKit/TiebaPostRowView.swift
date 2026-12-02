@@ -411,7 +411,7 @@ final class TiebaPostRowView: UIView {
   /// 帖子内部固定扁平：主贴、父楼摘要、楼层回复共用同一条纯内容表面。
   /// 首次配置和换主题都走这里，避免两份 role switch 漂移。
   private func applyPostRowSurface() {
-    cardView.backgroundColor = .clear
+    cardView.backgroundColor = model?.isFocusedReply == true ? palette.primary.withAlphaComponent(0.16) : .clear
     cardView.layer.cornerRadius = 0
     cardView.layer.borderWidth = 0
     cardView.layer.borderColor = UIColor.clear.cgColor
@@ -424,6 +424,7 @@ final class TiebaPostRowView: UIView {
     // 首屏入场未播完就滚动时，from 值（opacity 0 / y+12）会压住复用后的新楼层。
     TiebaEntrance.cancel(on: self)
     model = nil
+    applyPostRowSurface()
     appliedModel = nil
     observedIsAgree = nil
     observedLikeText = ""
@@ -657,7 +658,7 @@ final class TiebaPostRowView: UIView {
     imageBadge.clipsToBounds = true
     // GIF 角标样式（用户口径：无底纯白字 + 阴影，不要胶囊底）已收进 makeGifBadge()，见文件内。
 
-    subPostsControl.addTarget(self, action: #selector(handleSubPosts), for: .touchUpInside)
+    subPostsControl.addTarget(self, action: #selector(handleSubPosts(_:event:)), for: .touchUpInside)
     subPostsControl.isAccessibilityElement = true
     subPostsControl.accessibilityLabel = "查看楼中楼"
     subPostsControl.accessibilityHint = "打开这段对话"
@@ -1033,6 +1034,7 @@ final class TiebaPostRowView: UIView {
 
   private func layoutSubPosts(model: TiebaPostRowModel, plan: TiebaPostRowPlan) {
     guard let frame = plan.subPostsFrame else {
+      subPostsControl.accessibilityCustomActions = nil
       subPostsControl.frame = .zero
       subPostsControl.accessibilityValue = nil
       subPostsBox.isHidden = true
@@ -1043,6 +1045,12 @@ final class TiebaPostRowView: UIView {
     subPostsBox.isHidden = false
     subPostsBox.frame = plan.subPostsBoxFrame ?? .zero
     subPostsControl.frame = frame
+    subPostsControl.accessibilityCustomActions = model.post.subPosts.map { reply in
+      UIAccessibilityCustomAction(name: "定位到\(reply.displayName)的回复") { [weak self] _ in
+        self?.openSubPosts(focusID: reply.id)
+        return true
+      }
+    }
     subPostsControl.accessibilityLabel = "查看楼中楼，共\(model.post.subPostNum)条"
     subPostsControl.accessibilityValue = nil
     subPostsControl.accessibilityHint = "打开这段对话"
@@ -1240,9 +1248,19 @@ final class TiebaPostRowView: UIView {
     onEvent?(.agree)
   }
 
-  @objc private func handleSubPosts() {
+  @objc private func handleSubPosts(_ sender: UIControl, event: UIEvent?) {
+    var id: String?
+    if let model, let point = event?.touches(for: sender)?.first?.location(in: self),
+       let index = model.plan.subPostTextFrames.firstIndex(where: { $0.contains(point) }),
+       model.post.subPosts.indices.contains(index) {
+      id = model.post.subPosts[index].id
+    }
+    openSubPosts(focusID: id)
+  }
+
+  private func openSubPosts(focusID: String?) {
     TiebaSceneHaptics.fire("press")
-    onEvent?(.subPosts)
+    onEvent?(.subPosts(focusID: focusID))
   }
 
   @objc private func handleToggleSeeLz() {

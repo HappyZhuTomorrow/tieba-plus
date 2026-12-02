@@ -432,7 +432,8 @@ enum TiebaThreadAPI {
     threadId: String,
     postId: String,
     forumId: String,
-    page: Int
+    page: Int,
+    focusID: String? = nil
   ) async throws -> TiebaThreadFloorPage {
     guard !threadId.isEmpty, !postId.isEmpty else { throw TiebaForumAPIError.invalidURL }
     let data = try await TiebaForumAPI.protoPost(path: "/c/f/pb/floor", cmd: "302002&format=protobuf") { common in
@@ -440,7 +441,11 @@ enum TiebaThreadAPI {
       request.common = common
       request.kz = Int64(threadId) ?? 0
       request.pid = Int64(postId) ?? 0
-      request.pn = Int32(page)
+      if let focusID, let spid = Int64(focusID), spid > 0 {
+        request.spid = spid
+      } else {
+        request.pn = Int32(page)
+      }
       request.forumID = Int64(forumId) ?? 0
       // 与 JS encodePbFloorRequest 的非零常量逐项一致（其余保持 proto 默认 0）。
       request.scrW = 1170

@@ -25,6 +25,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
   /// forumBarItems()，若每次都新建 customView，头像会重新走一遍异步加载而闪一下
   ///（用户实证"加载更多时右上角闪"）。签名（吧名|头像|是否显示吧名）不变就复用同一组 item。
   var cachedForumBarSignature: String?
+  let forumZoomAnchor = UIView()
   var cachedForumBarItems: [UIBarButtonItem]?
   private var seeLz: Bool
   /// 回复排序（三档：热门/正序/倒序）。默认热门——服务端三档里热门是"按热度看帖"
@@ -646,8 +647,8 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
       }
     case .delete:
       confirmDelete(post: post)
-    case .subPosts:
-      openSubPosts(post)
+    case .subPosts(let focusID):
+      openSubPosts(post, focusID: focusID)
     case .votePoll(let optionIds):
       submitPollVote(optionIds: optionIds)
     case .image(let mediaIndex, let rect):
@@ -1005,7 +1006,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
     return "https://tieba.baidu.com/p/\(threadId)?pid=\(postId)\(seeLz ? "&see_lz=1" : "")"
   }
 
-  private func openSubPosts(_ post: TiebaThreadPost) {
+  private func openSubPosts(_ post: TiebaThreadPost, focusID: String? = nil) {
     guard !post.id.isEmpty else { return }
     TiebaNavigator.shared.navigate(
       .subposts(
@@ -1017,7 +1018,8 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
         floor: post.floor > 0 ? post.floor : nil,
         threadAuthorId: thread?.authorId ?? "",
         forumName: thread?.forumName ?? "",
-        threadTitle: thread?.title ?? ""
+        threadTitle: thread?.title ?? "",
+        focusID: focusID
       )
     )
   }

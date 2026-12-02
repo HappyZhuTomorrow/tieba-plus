@@ -16,6 +16,10 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
   private let threadAuthorId: String
   private let forumName: String
   private let threadTitle: String
+  private let focusID: String?
+  private var needsInitialFocus: Bool
+  private var focusTopInset: CGFloat = 0
+  private var focusBottomInset: CGFloat = 0
 
   /// 父楼（pbFloor 的 floorPost；旧页 parentPostCache 的权威替代）。
   private var floorPost: TiebaThreadPost?
@@ -51,7 +55,8 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     floor: Int?,
     threadAuthorId: String,
     forumName: String,
-    threadTitle: String
+    threadTitle: String,
+    focusID: String? = nil
   ) {
     self.threadId = threadId
     self.postId = postId
@@ -60,6 +65,9 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     self.threadAuthorId = threadAuthorId
     self.forumName = forumName
     self.threadTitle = threadTitle
+    let validID = focusID.flatMap { (Int64($0) ?? 0) > 0 ? $0 : nil }
+    self.focusID = validID
+    self.needsInitialFocus = validID != nil
     super.init(nibName: nil, bundle: nil)
   }
 
@@ -304,11 +312,10 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
 
   /// 列表自带 refreshControl 且 contentInsetAdjustmentBehavior = .never：顶部内白自补。
   override func applyInsets() {
-    applyBaseInsets()
     let contextHeight = parentModel == nil ? 0 : (parentHeightConstraint?.constant ?? 0)
     // 顶部让出父楼那一块（父楼随后会随滚动一起滑走，见 updateParentHeaderOffset）。
-    list.contentInsetTop = view.safeAreaInsets.top + contextHeight
-    list.contentInsetBottom = view.safeAreaInsets.bottom + 72
+    applyBaseInsets(extraTop: max(contextHeight, focusTopInset - view.safeAreaInsets.top))
+    list.contentInsetBottom = max(view.safeAreaInsets.bottom + 72, focusBottomInset)
     // 父楼与列表同一内容列：不再额外收 12pt（收窄会让父楼比下面的楼中楼窄一圈、
     // 头像/正文整体右偏 12pt —— 用户报的"严重右偏"就是这个）。
     let inset = list.horizontalInset
@@ -335,6 +342,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
 
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
+    focusReplyIfReady()
     // context 是固定 chrome 之外唯一允许的 tonal elevation；轮廓固定为 path，
     // 不让 Core Animation 每次从圆形内容重推离屏阴影。
     parentSurface.layer.shadowPath = UIBezierPath(
@@ -362,6 +370,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
       emptySurface.isHidden = true
       showState(.loading)
     }
+    let target = needsInitialFocus ? focusID : nil
     Task { @MainActor in
       defer {
         self.isLoading = false
@@ -369,12 +378,22 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
         self.list.endRefreshing()
       }
       do {
-        let page = try await TiebaThreadAPI.floor(
-          threadId: self.threadId,
-          postId: self.postId,
-          forumId: self.forumId,
-          page: 1
-        )
+        let page: TiebaThreadFloorPage
+        // spid 让服务端直接返回目标回复所在页。回复已删除或定位请求失败时仍可阅读整楼。
+        if let target, let located = try? await TiebaThreadAPI.floor(
+          threadId: self.threadId, postId: self.postId, forumId: self.forumId, page: 1, focusID: target
+        ), located.subPosts.contains(where: { $0.id == target }) {
+          page = located
+        } else {
+          page = try await TiebaThreadAPI.floor(
+            threadId: self.threadId, postId: self.postId, forumId: self.forumId, page: 1
+          )
+          if let target, generation == self.loadGeneration,
+             !page.subPosts.contains(where: { $0.id == target }) {
+            self.needsInitialFocus = false
+            self.pill.showResult(success: false, text: "这条回复暂时无法定位")
+          }
+        }
         self.apply(page, replacing: true, generation: generation)
         if generation == self.loadGeneration, self.isUserRefresh {
           TiebaSceneHaptics.fire("toggle")
@@ -482,6 +501,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
       && source.count >= previousIds.count
       && zip(source, previousIds).allSatisfy { $0.id == $1 }
     let parentPost = floorPost
+    let selectedID = focusID
     let authorId = threadAuthorId
     let forum = forumName
     let preferences = TiebaPostPreferences.load()
@@ -520,7 +540,8 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
           blockFilter: blockFilter,
           palette: palette,
           forumName: forum,
-          containerWidth: width
+          containerWidth: width,
+          isFocusedReply: post.id == selectedID
         ))
         kept.append(post)
         identities.append(TiebaPostRowIdentity.make(post))
@@ -569,12 +590,28 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
         self.showList()
       }
       self.applyInsets()
-      if shouldStickToTop {
+      if !self.focusReplyIfReady(), shouldStickToTop {
         self.list.scrollToTop(animated: false)
       }
       self.view.setNeedsLayout()
       self.refreshMediaVisibility()
     }
+  }
+
+  /// 只在初次进入时移动视口，点赞、分页、切换主题都保留用户的阅读位置。
+  @discardableResult private func focusReplyIfReady() -> Bool {
+    guard needsInitialFocus, let focusID, !list.isHidden, list.window != nil,
+          let index = rowPosts.firstIndex(where: { $0.id == focusID }) else { return false }
+    let centerY = (view.safeAreaInsets.top + list.bounds.height - view.safeAreaInsets.bottom - 72) / 2
+    guard centerY > 0 else { return false }
+    needsInitialFocus = false
+    let centered = list.centerItem(at: index, viewportMidY: centerY) { top, bottom in
+      self.focusTopInset = top
+      self.focusBottomInset = bottom
+      self.applyInsets()
+    }
+    needsInitialFocus = !centered
+    return centered
   }
 
   // MARK: - 列表事件

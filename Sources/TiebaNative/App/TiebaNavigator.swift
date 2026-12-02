@@ -887,6 +887,12 @@ final class TiebaBarAvatarButton: UIControl {
 
   /// 头像（30pt @2x/3x → 60px 目标）：走共享管线，取消/换图由 NukeExtensions 负责。
   /// 按钮随栏一次性建好，不存在同视图重复换图的闪烁问题。
+  func showPlaceholder() {
+    imageView.image = UIImage(systemName: "person.crop.circle")
+    imageView.tintColor = TiebaChromeTheme.current.navTint
+    imageView.contentMode = .scaleAspectFit
+  }
+
   func load(url: URL) {
     var options = ImageLoadingOptions()
     options.pipeline = TiebaNuke.pipeline

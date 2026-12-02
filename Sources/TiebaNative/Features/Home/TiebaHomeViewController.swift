@@ -52,7 +52,8 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
   private let pill = TiebaPhotoBrowserPillView()
 
   private var forums: [TiebaForumInfo] = []
-  var displayedForums: [TiebaForumInfo] = []
+  private var forumsByID: [String: TiebaForumInfo] = [:]
+  private var returningFromForum = false
   private var recentForums: [RecentForum] = []
   private var historyExpanded = true
   var sortMode: SortMode = .level  // 放宽：拆分后 TiebaHomeViewController+Part.swift 也要读写它（35 号 §4 纪律：只放宽被跨文件引用的那一处）
@@ -210,6 +211,19 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
 
   override func viewWillAppear(_ animated: Bool) {
     super.viewWillAppear(animated)
+    guard !returningFromForum else { return }
+    refreshOnAppearance()
+  }
+
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    if returningFromForum {
+      returningFromForum = false
+      refreshOnAppearance()
+    }
+  }
+
+  private func refreshOnAppearance() {
     TiebaUserAPI.refreshLoginSnapshot()
     // 每次出现现读偏好（设置页可能刚改过）与登录态。
     isSingleColumn = TiebaPreferenceSnapshot.bool("forumListSingle", default: true)
@@ -802,8 +816,7 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
         withReuseIdentifier: TiebaHomeForumCell.reuseID,
         for: indexPath
       ) as? TiebaHomeForumCell
-      guard let self, self.displayedForums.indices.contains(indexPath.item) else { return cell }
-      let forum = self.displayedForums[indexPath.item]
+      guard let self, let forum = self.forumsByID[forumId] else { return cell }
       let isGrid = self.activeColumnCount > 1
       cell?.configure(
         forum: forum,
@@ -1005,7 +1018,8 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
   }
 
   private func applyList(animated: Bool = false) {
-    displayedForums = sortedForums()
+    let displayedForums = sortedForums()
+    forumsByID = Dictionary(displayedForums.map { ($0.forumId, $0) }, uniquingKeysWith: { first, _ in first })
     var snapshot = NSDiffableDataSourceSnapshot<String, String>()
     snapshot.appendSections(["main"])
     if activeState != nil {
@@ -1160,7 +1174,7 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
 
   func openForum(_ name: String, from source: @escaping TiebaCardSource) {
     guard !name.isEmpty else { return }
-    TiebaNavigator.shared.navigate(.forum(name: name), from: source)
+    returningFromForum = TiebaNavigator.shared.navigate(.forum(name: name), from: source)
   }
 
   // MARK: - 动作
@@ -1246,8 +1260,7 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
   private func visibleAvatarView(forumId: String) -> UIView? {
     for cell in collectionView.visibleCells {
       guard let indexPath = collectionView.indexPath(for: cell),
-        displayedForums.indices.contains(indexPath.item),
-        displayedForums[indexPath.item].forumId == forumId,
+        dataSource?.itemIdentifier(for: indexPath) == forumId,
         let forumCell = cell as? TiebaHomeForumCell
       else { continue }
       return forumCell.signFlightSourceView

@@ -505,6 +505,25 @@ public final class TiebaKindListContentView: UIView {
     }
   }
 
+  /// 给靠近首尾的行留出恰好够用的滚动空间，短对话也能把目标放到阅读区中央。
+  func centerItem(
+    at index: Int, viewportMidY: CGFloat, ensureInsets: (CGFloat, CGFloat) -> Void
+  ) -> Bool {
+    guard collectionView.bounds.height > 0, index >= 0, index < collectionView.numberOfItems(inSection: 0)
+    else { return false }
+    collectionView.layoutIfNeeded()
+    let path = IndexPath(item: index, section: 0)
+    guard let frame = collectionView.collectionViewLayout.layoutAttributesForItem(at: path)?.frame,
+          frame.height > 0 else { return false }
+    let offset = frame.midY - viewportMidY
+    ensureInsets(max(0, -offset), max(0, offset + collectionView.bounds.height - collectionView.contentSize.height))
+    withoutScrollCallbacks {
+      collectionView.setContentOffset(CGPoint(x: collectionView.contentOffset.x, y: offset), animated: false)
+    }
+    onScroll?(collectionView)
+    return true
+  }
+
   // MARK: 在显页保活 / 缺页自愈
 
   /// 保活当前页——仅当挂在窗口上（= 确实在显示）。首次布局前 setPage 很常见，

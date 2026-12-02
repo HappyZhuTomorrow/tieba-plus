@@ -49,6 +49,7 @@ final class TiebaPostRowModel: @unchecked Sendable {
   /// 存 threadId 而不是拼好的 id：卡片与图片两条配对线都从它派生。
   let heroThreadId: String?
   let post: TiebaThreadPost
+  let isFocusedReply: Bool
   let isMain: Bool
   let isLz: Bool
   let canDelete: Bool
@@ -187,7 +188,8 @@ final class TiebaPostRowModel: @unchecked Sendable {
       containerWidth: containerWidth,
       title: sourceTitle,
       heroThreadId: heroThreadId,
-      poll: poll
+      poll: poll,
+      isFocusedReply: isFocusedReply
     )
   }
 
@@ -206,11 +208,13 @@ final class TiebaPostRowModel: @unchecked Sendable {
     containerWidth: CGFloat,
     title: String = "",
     heroThreadId: String? = nil,
-    poll: TiebaThreadPoll? = nil
+    poll: TiebaThreadPoll? = nil,
+    isFocusedReply: Bool = false
   ) {
     self.pageKey = pageKey
     self.index = index
     self.post = post
+    self.isFocusedReply = isFocusedReply
     self.isMain = isMain
     self.sourceTitle = title
     self.isLz = !post.authorId.isEmpty && post.authorId == threadAuthorId
@@ -337,7 +341,8 @@ final class TiebaPostRowModel: @unchecked Sendable {
       containerWidth: model.containerWidth,
       title: model.titleText?.string ?? "",
       heroThreadId: model.heroThreadId,
-      poll: model.poll
+      poll: model.poll,
+      isFocusedReply: model.isFocusedReply
     )
   }
 

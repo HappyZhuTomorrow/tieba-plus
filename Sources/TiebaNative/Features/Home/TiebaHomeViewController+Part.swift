@@ -39,14 +39,17 @@ extension TiebaHomeViewController: UICollectionViewDelegate {
 
   func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
     collectionView.deselectItem(at: indexPath, animated: false)
-    guard displayedForums.indices.contains(indexPath.item) else { return }
+    guard let tapped = collectionView.cellForItem(at: indexPath) as? TiebaHomeForumCell,
+          let forum = tapped.representedForum else { return }
     TiebaSceneHaptics.fire("press")
-    let forum = displayedForums[indexPath.item]
     let id = forum.forumId
     openForum(forum.forumName) { [weak self, weak collectionView] in
-      guard let collectionView, let path = self?.dataSource?.indexPath(for: id),
-            collectionView.indexPathsForVisibleItems.contains(path) else { return nil }
-      return (collectionView.cellForItem(at: path) as? TiebaHomeForumCell)?.card
+      guard let collectionView else { return nil }
+      if let path = self?.dataSource?.indexPath(for: id),
+         let cell = collectionView.cellForItem(at: path) as? TiebaHomeForumCell,
+         cell.representedForum?.forumId == id { return cell.card }
+      return collectionView.visibleCells.compactMap { $0 as? TiebaHomeForumCell }
+        .first { $0.representedForum?.forumId == id }?.card
     }
   }
 
@@ -70,6 +73,7 @@ extension TiebaHomeViewController: UICollectionViewDelegate {
 final class TiebaHomeForumCell: UICollectionViewCell {
   static let reuseID = "TiebaHomeForumCell"
 
+  private(set) var representedForum: TiebaForumInfo?
   var onUnfollow: (() -> Void)?
 
   /// B5（报告 37）：签到飞行体的源视图 = 本行的吧头像。源在 cell 里 ⇒ 飞行体不能在源里
@@ -201,6 +205,7 @@ final class TiebaHomeForumCell: UICollectionViewCell {
   /// - Parameter showsHairline: 扁平档 + 单列时才画行底发际线（多列网格由卡片圆角与间距分隔）。
   /// - Parameter isGrid: 双列 / 三列网格态下给每张吧卡柔和底面与紧凑内边距，提升高密度可读性。
   func configure(forum: TiebaForumInfo, showsHairline: Bool, isGrid: Bool = false) {
+    representedForum = forum
     isGridStyle = isGrid
     if isGrid {
       card.backgroundColor = TiebaAccessibleColors.nestedSurface
@@ -291,6 +296,7 @@ final class TiebaHomeForumCell: UICollectionViewCell {
 
   override func prepareForReuse() {
     super.prepareForReuse()
+    representedForum = nil
     // 复用复位是 TiebaEntrance 的明写契约：只清标记不清 layer 上的在途动画的话，
     // 首屏入场后立刻滚动，旧动画的 from 值（opacity 0 / y+12）会压住新行的内容。
     TiebaEntrance.cancel(on: self)

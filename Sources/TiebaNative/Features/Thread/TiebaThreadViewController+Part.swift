@@ -24,41 +24,34 @@ extension TiebaThreadViewController {
       cachedForumBarItems = items
       return items
     }
-    guard !avatar.isEmpty, let url = URL(string: avatar) else {
-      // 缺吧头像：退化成通用头像符号（与原 headerRight 的 symbolItem 分支同语义）。
-      let item = UIBarButtonItem(
-        image: UIImage(systemName: "person.crop.circle"),
-        style: .plain,
-        target: nil,
-        action: nil
-      )
-      item.accessibilityLabel = label
-      item.accessibilityHint = "打开吧主页"
-      item.primaryAction = UIAction { [weak self] _ in self?.openForum() }
-      item.tintColor = TiebaChromeTheme.current.navTint
-      return remember([item])
-    }
-    // 头像 + 吧名（issue #8）：只给头像时用户不知道当前是哪个吧，右侧直接带上
-    // 吧名文字（随头像一起作为同一个 bar item 点击进吧）。吧名文字可由
-    // 「设置 → 贴子 → 帖子页显示吧名」关闭（需求），关闭时只留头像。
-    let showsForumName = showsForumNameForCache
     let item = TiebaThreadForumAvatarItem(frame: CGRect(x: 0, y: 0, width: 30, height: 30))
-    item.setForumName(showsForumName ? forumName : "")
-    let button = item.button
-    button.accessibilityLabel = label
-    button.accessibilityHint = "打开吧主页"
-    button.load(url: url)
-    button.onTap = { [weak self, weak item] in
-      TiebaCardTransition.withSource({ [weak item] in item }) { self?.openForum() }
+    item.setForumName(showsForumNameForCache ? forumName : "")
+    item.accessibilityLabel = label
+    item.accessibilityHint = "打开吧主页"
+    if !avatar.isEmpty, let url = URL(string: avatar) {
+      item.button.load(url: url)
+    } else {
+      item.button.showPlaceholder()
     }
+    item.addAction(UIAction { [weak self, weak item] _ in
+      guard let self, let item else { return }
+      self.openForum(from: item)
+    }, for: .touchUpInside)
     return remember([UIBarButtonItem(customView: item)])
   }
 
-  private func openForum() {
+  private func openForum(from item: UIView) {
     let name = thread?.forumName ?? knownSnapshot?.forumName ?? ""
     guard !name.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
-    TiebaNavigator.shared.navigate(.forum(name: name, forumId: thread?.forumId ?? ""))
+    // 导航栏在 push/pop 期间会卸载或替换 customView。把点击位置保存在帖子自己的视图里。
+    let anchor = forumZoomAnchor
+    anchor.isUserInteractionEnabled = false
+    anchor.isAccessibilityElement = false
+    if anchor.superview == nil { view.addSubview(anchor) }
+    anchor.frame = item.convert(item.bounds, to: view)
+    anchor.autoresizingMask = [.flexibleLeftMargin, .flexibleBottomMargin]
+    TiebaNavigator.shared.navigate(.forum(name: name, forumId: thread?.forumId ?? "")) { [weak anchor] in anchor }
   }
 
   // MARK: - 浏览记录 / 收藏图片快照（原生 KV / SQLite，与 JS 同一份存储）
@@ -142,7 +135,7 @@ extension TiebaThreadViewController {
 /// TiebaBarAvatarButton 的圆角按 init 尺寸（30/2）一次算好，栏内 customView 在
 /// iOS 26 会被拉伸（宽 > 高）→ 圆角 15 < 宽/2 即药丸。外壳自己可被拉伸，但把按钮
 /// 恒钉在 30×30 正方里，头像永远是正圆。
-private final class TiebaThreadForumAvatarItem: UIView {
+private final class TiebaThreadForumAvatarItem: UIControl {
   private static let avatarSide: CGFloat = 30
   private static let spacing: CGFloat = 6
   /// 胶囊内左右内边距：文字/头像不贴着胶囊边缘（需求：别完全贴着）。
@@ -156,6 +149,10 @@ private final class TiebaThreadForumAvatarItem: UIView {
 
   override init(frame: CGRect) {
     super.init(frame: frame)
+    isAccessibilityElement = true
+    accessibilityTraits = .button
+    button.isUserInteractionEnabled = false
+    button.isAccessibilityElement = false
     addSubview(button)
     nameLabel.font = TiebaFont.with(size: 13, weight: .semibold)
     nameLabel.textColor = TiebaChromeTheme.current.navTint

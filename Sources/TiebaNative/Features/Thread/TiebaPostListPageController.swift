@@ -222,8 +222,8 @@ class TiebaPostListPageController: UIViewController {
 
   /// 列表自带 refreshControl 且 contentInsetAdjustmentBehavior = .never：顶部内白自补。
   /// 底部内缩各页不同，由子类在 applyInsets() 里补。
-  func applyBaseInsets() {
-    list.contentInsetTop = view.safeAreaInsets.top
+  func applyBaseInsets(extraTop: CGFloat = 0) {
+    list.contentInsetTop = view.safeAreaInsets.top + extraTop
     skeletonView.contentInsets = UIEdgeInsets(
       top: view.safeAreaInsets.top + skeletonInsetTop,
       left: 0,

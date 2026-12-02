@@ -85,7 +85,7 @@ final class TiebaUserProfileViewController: UIViewController, TiebaNativeScreen 
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
     applyInsets()
-    // 行宽契约 = 列表宽 − 2×horizontalInset（吧 tab 的 list 有 10pt 内缩）。
+    // 资料头和各分段共用同一内容列。
     driver.updateWidth(list.bounds.width - list.horizontalInset * 2)
   }
 
@@ -328,8 +328,6 @@ final class TiebaUserProfileViewController: UIViewController, TiebaNativeScreen 
   // MARK: - 发布
 
   private func publish(fresh: Bool) {
-    // 吧 tab 的列表有 10pt 左右内缩：先落内缩再量宽（行宽契约 = 宽 − 2×内缩）。
-    list.horizontalInset = activeTab == "forums" ? 10 : 0
     driver.updateWidth(list.bounds.width - list.horizontalInset * 2)
     driver.publish(fresh: fresh) { [weak self] () -> [[String: Any]] in
       guard let self else { return [] }

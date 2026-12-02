@@ -24,7 +24,7 @@ enum TiebaPostRowEvent: Sendable {
   case copyLink
   case reply
   case delete
-  case subPosts
+  case subPosts(focusID: String?)
   case votePoll([Int32])
   case image(index: Int, rect: CGRect)
   case link(String)

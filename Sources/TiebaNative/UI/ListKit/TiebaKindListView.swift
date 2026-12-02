@@ -505,18 +505,17 @@ public final class TiebaKindListContentView: UIView {
     }
   }
 
-  /// 给靠近首尾的行留出恰好够用的滚动空间，短对话也能把目标放到阅读区中央。
-  func centerItem(
-    at index: Int, viewportMidY: CGFloat, ensureInsets: (CGFloat, CGFloat) -> Void
-  ) -> Bool {
+  /// 将目标行移到阅读区中央，首尾行受内容的自然滚动边界约束。
+  func centerItem(at index: Int, viewportMidY: CGFloat) -> Bool {
     guard collectionView.bounds.height > 0, index >= 0, index < collectionView.numberOfItems(inSection: 0)
     else { return false }
     collectionView.layoutIfNeeded()
     let path = IndexPath(item: index, section: 0)
     guard let frame = collectionView.collectionViewLayout.layoutAttributesForItem(at: path)?.frame,
           frame.height > 0 else { return false }
-    let offset = frame.midY - viewportMidY
-    ensureInsets(max(0, -offset), max(0, offset + collectionView.bounds.height - collectionView.contentSize.height))
+    let minY = -collectionView.adjustedContentInset.top
+    let maxY = max(minY, collectionView.contentSize.height + collectionView.adjustedContentInset.bottom - collectionView.bounds.height)
+    let offset = min(max(frame.midY - viewportMidY, minY), maxY)
     withoutScrollCallbacks {
       collectionView.setContentOffset(CGPoint(x: collectionView.contentOffset.x, y: offset), animated: false)
     }

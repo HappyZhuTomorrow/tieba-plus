@@ -320,6 +320,7 @@ public enum TiebaKindFooterState: String {
   case none
   /// 一条回复都没有（主贴仍钉在首行的页面用：不能走整页空态，否则主贴也不见）。
   case empty
+  case emptyConversation
   case hidden
   /// 上一次翻页失败（网络/服务端错误）：唯一保留药丸按钮的态。
   case retry
@@ -357,7 +358,7 @@ final class TiebaKindFooterView: UICollectionReusableView {
       return base + max(20, Self.textLineHeight)
     case .none, .empty:
       return base + Self.textLineHeight
-    case .retry:
+    case .retry, .emptyConversation:
       return base + Self.textLineHeight + 8
     case .more, .hidden:
       // [用户口径 2026-10-06] "还有更多"不再有可点药丸：页脚整块收起（0 高 = 布局里
@@ -404,7 +405,7 @@ final class TiebaKindFooterView: UICollectionReusableView {
     let textColor = palette.base.textTertiary
     // 药丸按钮只在“失败重试”这一态出现（用户口径：正常态不显示「加载更多」）。
     label.isHidden = state == .more || state == .retry
-    button.isHidden = state != .retry
+    button.isHidden = state != .retry && state != .emptyConversation
     switch state {
     case .loading:
       spinner.startAnimating()
@@ -429,10 +430,16 @@ final class TiebaKindFooterView: UICollectionReusableView {
       spinner.stopAnimating()
       label.attributedText = nil
       button.configuration = nil
+    case .emptyConversation:
+      spinner.stopAnimating()
+      label.attributedText = NSAttributedString(
+        string: "还没有楼中楼", attributes: [.font: Self.textFont, .foregroundColor: textColor]
+      )
+      button.configuration = Self.buttonConfiguration(title: "刷新", palette: palette)
     case .retry:
       spinner.stopAnimating()
       label.attributedText = nil
-      button.configuration = TiebaKindFooterView.retryConfiguration(palette: palette)
+      button.configuration = Self.buttonConfiguration(title: "加载失败，点击重试", palette: palette)
     case .hidden:
       spinner.stopAnimating()
       label.attributedText = nil
@@ -444,7 +451,7 @@ final class TiebaKindFooterView: UICollectionReusableView {
   /// iOS 26 起可用；部署目标 26 = 恒走此支）。样式与原来那颗「加载更多」药丸逐值一致
   /// （圆角胶囊 / 13pt semibold / 文字宽 + 56），只有文案与**出现时机**变了：
   /// 只在翻页失败（.retry）时出现，正常态一律不显示。
-  private static func retryConfiguration(palette: TiebaSimpleRowPalette) -> UIButton.Configuration {
+  private static func buttonConfiguration(title: String, palette: TiebaSimpleRowPalette) -> UIButton.Configuration {
     // 降级：.glass() 是 iOS 26 起；17 退回经典 gray（胶囊/字号/色/内边距逐值不变）。
     var config: UIButton.Configuration =
       if #available(iOS 26.0, *) { .glass() } else { .gray() }
@@ -457,7 +464,7 @@ final class TiebaKindFooterView: UICollectionReusableView {
       )
       return outgoing
     }
-    config.title = "加载失败，点击重试"
+    config.title = title
     // 原按钮宽 = 文字宽 + 56、高 = 文字高（footer height 预算里的 marginVertical 4）。
     config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 28, bottom: 4, trailing: 28)
     return config

@@ -1,7 +1,4 @@
-// 楼中楼（原 src/app/thread/[id]/subposts.tsx）：数据 TiebaThreadAPI.floor（pbFloor）。
-// 视觉结构 = 固定父楼上下文摘要 + 子回复无连线列表；父楼不再占主列表第 0 行，
-// 子回复用 TiebaPostRowView 的 reply role（头像列 + body 列 + 楼层徽标）渲染。
-// 分页/点赞/父楼图片查看器/顶栏回顶全在原生；媒体互斥沿用 TiebaThreadMediaCoordinator。
+// 楼中楼面板：层主和子回复使用同一个列表，索引与当前显示的行一致。
 import UIKit
 
 final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativeScreen {
@@ -19,29 +16,12 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
   private let focusID: String?
   private var didAppearForFocus = false
   private var needsInitialFocus: Bool
-  private var focusTopInset: CGFloat = 0
-  private var focusBottomInset: CGFloat = 0
 
   /// 父楼（pbFloor 的 floorPost；旧页 parentPostCache 的权威替代）。
   private var floorPost: TiebaThreadPost?
   private var subPosts: [TiebaThreadPost] = []
   private var displayFloor = ""
 
-  /// 父楼作为固定上下文摘要，不参与主列表行排布；子回复才进入 conversation list。
-  private let topBackdrop = UIView()
-  private let parentHost = UIView()
-  private let parentSurface = UIView()
-  private let parentRow = TiebaPostRowView()
-  private let emptySurface = UIView()
-  private let conversationEmptyView = UIContentUnavailableView(configuration: .empty())
-  private var parentModel: TiebaPostRowModel?
-  private var parentHeightConstraint: NSLayoutConstraint?
-  private var parentLeadingConstraint: NSLayoutConstraint?
-  private var parentTrailingConstraint: NSLayoutConstraint?
-  /// 父楼当前的上移量（= 列表滚动量，钳在 0…父楼高）。见 updateParentHeaderOffset。
-  private var lastParentTravel: CGFloat = 0
-  private var emptyLeadingConstraint: NSLayoutConstraint?
-  private var emptyTrailingConstraint: NSLayoutConstraint?
   private let replyBar = TiebaSubpostReplyBar()
 
   override var reachEndThreshold: CGFloat { 0.5 }
@@ -75,185 +55,8 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-  private func installParentContext() {
-    // 顶栏/状态栏区域先铺一层不透明页面底色：列表仍可滚到父楼下方，
-    // 但绝不会从透明导航栏和父楼卡片上方穿出来。
-    topBackdrop.translatesAutoresizingMaskIntoConstraints = false
-    topBackdrop.backgroundColor = .systemBackground
-    topBackdrop.isUserInteractionEnabled = false
-    view.addSubview(topBackdrop)
-
-    parentHost.translatesAutoresizingMaskIntoConstraints = false
-    parentHost.isHidden = true
-    parentHost.backgroundColor = .systemBackground
-    view.addSubview(parentHost)
-
-    parentSurface.translatesAutoresizingMaskIntoConstraints = false
-    // 帖子内部固定扁平：父楼只是固定在顶部的上下文，不做悬浮卡面。
-    parentSurface.backgroundColor = .clear
-    parentSurface.layer.cornerRadius = 0
-    parentSurface.layer.cornerCurve = .continuous
-    parentSurface.layer.borderWidth = 0
-    parentSurface.layer.borderColor = UIColor.clear.cgColor
-    parentSurface.clipsToBounds = false
-    parentSurface.layer.shadowOpacity = 0
-    parentSurface.layer.shadowPath = nil
-    parentHost.addSubview(parentSurface)
-
-    parentRow.translatesAutoresizingMaskIntoConstraints = false
-    parentRow.onEvent = { [weak self] event in
-      self?.handleParentContextEvent(event)
-    }
-    parentSurface.addSubview(parentRow)
-
-    let height = parentHost.heightAnchor.constraint(equalToConstant: 0)
-    // 父楼与下面的楼中楼共用同一条内容列：外边距 0，头像由行自己的 16pt 内白给。
-    let leading = parentSurface.leadingAnchor.constraint(
-      equalTo: parentHost.leadingAnchor,
-      constant: 0
-    )
-    let trailing = parentSurface.trailingAnchor.constraint(
-      equalTo: parentHost.trailingAnchor,
-      constant: 0
-    )
-    parentHeightConstraint = height
-    parentLeadingConstraint = leading
-    parentTrailingConstraint = trailing
-    NSLayoutConstraint.activate([
-      topBackdrop.topAnchor.constraint(equalTo: view.topAnchor),
-      topBackdrop.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-      topBackdrop.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      topBackdrop.bottomAnchor.constraint(equalTo: parentHost.topAnchor),
-      parentHost.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-      parentHost.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-      parentHost.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      height,
-      parentSurface.topAnchor.constraint(equalTo: parentHost.topAnchor, constant: 8),
-      // 下留白必须显式钉住：删掉组头后，原本靠 groupHeaderView 串到 host.bottom 的
-      // 那条链没了，parentSurface 的高度就变成欠约束 —— Auto Layout 会解析成 0，
-      // parentRow 跟着 0 高，行内 clipsToBounds 把内容整块裁掉，只剩 host 的白底
-      // （用户报的"父楼纯白没有内容"）。高度口径 = 8 + 行高 + 8，与 applyParentContext 一致。
-      parentSurface.bottomAnchor.constraint(equalTo: parentHost.bottomAnchor, constant: -8),
-      leading,
-      trailing,
-      parentRow.leadingAnchor.constraint(equalTo: parentSurface.leadingAnchor),
-      parentRow.trailingAnchor.constraint(equalTo: parentSurface.trailingAnchor),
-      parentRow.topAnchor.constraint(equalTo: parentSurface.topAnchor),
-      parentRow.bottomAnchor.constraint(equalTo: parentSurface.bottomAnchor),
-    ])
-
-    emptySurface.translatesAutoresizingMaskIntoConstraints = false
-    // 空态直接读在白底上；宿主保留用于布局，不再画一整块灰/白大容器。
-    emptySurface.backgroundColor = .clear
-    emptySurface.layer.cornerRadius = 0
-    emptySurface.layer.cornerCurve = .continuous
-    emptySurface.layer.borderWidth = 0
-    emptySurface.layer.borderColor = UIColor.clear.cgColor
-    emptySurface.clipsToBounds = false
-    emptySurface.isHidden = true
-    view.addSubview(emptySurface)
-
-    var empty = UIContentUnavailableConfiguration.empty()
-    empty.image = UIImage(systemName: "bubble.left.and.bubble.right")
-    empty.text = "还没有楼中楼"
-    empty.secondaryText = "成为第一个加入这场对话的人"
-    var retry = UIButton.Configuration.filled()
-    retry.title = "刷新"
-    retry.baseBackgroundColor = UIColor(red: 0x0A / 255, green: 0x6C / 255, blue: 1, alpha: 1)
-    retry.baseForegroundColor = .white
-    empty.button = retry
-    empty.buttonProperties.primaryAction = UIAction { [weak self] _ in
-      TiebaSceneHaptics.fire("press")
-      self?.reload()
-    }
-    conversationEmptyView.configuration = empty
-    conversationEmptyView.backgroundColor = .clear
-    conversationEmptyView.translatesAutoresizingMaskIntoConstraints = false
-    emptySurface.addSubview(conversationEmptyView)
-
-    let emptyLeading = emptySurface.leadingAnchor.constraint(
-      equalTo: view.leadingAnchor,
-      constant: 12
-    )
-    let emptyTrailing = emptySurface.trailingAnchor.constraint(
-      equalTo: view.trailingAnchor,
-      constant: -12
-    )
-    emptyLeadingConstraint = emptyLeading
-    emptyTrailingConstraint = emptyTrailing
-    let emptyBottom = emptySurface.bottomAnchor.constraint(
-      equalTo: view.safeAreaLayoutGuide.bottomAnchor,
-      constant: -24
-    )
-    emptyBottom.priority = .defaultHigh
-    let emptyMinHeight = emptySurface.heightAnchor.constraint(greaterThanOrEqualToConstant: 220)
-    emptyMinHeight.priority = .defaultHigh
-    NSLayoutConstraint.activate([
-      emptySurface.topAnchor.constraint(equalTo: parentHost.bottomAnchor, constant: 12),
-      emptyLeading,
-      emptyTrailing,
-      emptyBottom,
-      emptyMinHeight,
-      conversationEmptyView.leadingAnchor.constraint(equalTo: emptySurface.leadingAnchor),
-      conversationEmptyView.trailingAnchor.constraint(equalTo: emptySurface.trailingAnchor),
-      conversationEmptyView.topAnchor.constraint(equalTo: emptySurface.topAnchor),
-      conversationEmptyView.bottomAnchor.constraint(equalTo: emptySurface.bottomAnchor),
-    ])
-    // 状态栏那块底色必须压在最上：父楼会随滚动上移，不挡住它就会从
-    // 半透明导航栏下面穿出来。
-    view.bringSubviewToFront(topBackdrop)
-    // 固定父楼/空态/浮条都是阅读层；toast 必须始终在最上。
-    view.bringSubviewToFront(pill)
-  }
-
-  /// 父楼摘要落地：`nil` = 没有父楼（藏宿主并把高度压到 0）。
-  ///
-  /// 高度 = 8(上留白) + 父楼行高 + 8(下留白)，与 `installParentContext` 里的
-  /// 约束一一对应；只改约束常量、不重建视图，所以点赞/主题切换都不会重绑父楼行。
-  ///
-  /// 这里不再有「全部 N 条回复」组头：用户已经在这一页里了，那句话是纯噪声
-  ///（页标题已经写着「第 N 楼」，条数在分页里自然会看得到）。
-  private func applyParentContext(model: TiebaPostRowModel?) {
-    parentModel = model
-    guard let model else {
-      parentHost.isHidden = true
-      parentHeightConstraint?.constant = 0
-      return
-    }
-    parentHost.isHidden = false
-    parentRow.apply(model: model)
-    parentHeightConstraint?.constant = model.measuredHeight + 16
-    // 高度变了要按新高度重新钳一次上移量：点赞/换字号会让父楼长高，
-    // 此时如果已经滚走，直接 isHidden=false 会把父楼"弹"回屏幕。
-    applyParentHeaderOffset()
-  }
-
-  /// 按 lastParentTravel 落一次父楼位移与显隐（高度变化后也要重算）。
-  private func applyParentHeaderOffset() {
-    guard parentModel != nil else { return }
-    let height = parentHeightConstraint?.constant ?? 0
-    guard height > 0 else { return }
-    let travel = min(lastParentTravel, height)
-    parentHost.transform = CGAffineTransform(translationX: 0, y: -travel)
-    // 完全滑出后藏起来：列表回弹时父楼不该在内容上再露一条边。
-    parentHost.isHidden = travel >= height - 0.5
-  }
-
-  /// 有父楼但没有楼中楼：父楼摘要继续钉在顶部，只有 conversation 区换空态。
-  /// 不走 `showState(.empty)`——那是整页空态，会把父楼一起藏掉。
-  private func showEmptyConversation() {
-    stateView.isHidden = true
-    skeletonView.isHidden = true
-    list.isHidden = true
-    emptySurface.isHidden = false
-    applyChromeVisibility()
-  }
-
-  /// 主题变化（含跟随系统时的实时切换）→ 重取主题重刷自绘色（页面底色/列表色板/页头）。
   func screenThemeDidChange() {
     applyPalette()
-    // 父楼在 list 之外，主题变化需要重建它的富文本/媒体配色，而不只是换 label 颜色。
-    parentModel = nil
     replyBar.configure(
       placeholder: displayFloor.isEmpty ? "回复这一楼…" : "回复第\(displayFloor)楼…",
       palette: list.palette.base
@@ -266,19 +69,8 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
 
   override func applyPalette() {
     super.applyPalette()
-    // 全部回归 systemBackground：父楼是白色 context card，子回复直接在白底
-    // conversation canvas 上，层级只靠 hairline / rail / 小面积 tint。
     view.backgroundColor = .systemBackground
     list.backgroundColor = .clear
-    parentHost.backgroundColor = .systemBackground
-    parentSurface.backgroundColor = .clear
-    parentSurface.layer.cornerRadius = 0
-    parentSurface.layer.borderWidth = 0
-    parentSurface.layer.borderColor = UIColor.clear.cgColor
-    parentSurface.layer.shadowOpacity = 0
-    parentSurface.layer.shadowPath = nil
-    emptySurface.backgroundColor = .clear
-    emptySurface.layer.borderColor = UIColor.clear.cgColor
   }
 
   // MARK: - 生命周期
@@ -287,13 +79,21 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     super.viewDidLoad()
     applyPalette()
     installSharedSubviews()
-    installParentContext()
     configureSharedList()
     // conversation 行自带克制 hairline；关闭 list 的卡片档行距缝隙，避免双分隔。
     list.separatorHeight = 0
-    list.onScroll = { [weak self] scrollView in
-      self?.updateParentHeaderOffset(scrollView)
-    }
+    // 顶栏下的遮罩只覆盖安全区；正文区域的触摸由列表接收。
+    let topBackdrop = UIView()
+    topBackdrop.backgroundColor = .systemBackground
+    topBackdrop.isUserInteractionEnabled = false
+    topBackdrop.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(topBackdrop)
+    NSLayoutConstraint.activate([
+      topBackdrop.topAnchor.constraint(equalTo: view.topAnchor),
+      topBackdrop.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+      topBackdrop.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      topBackdrop.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+    ])
     replyBar.translatesAutoresizingMaskIntoConstraints = false
     replyBar.onTap = { [weak self] in self?.openReplyComposer(replySubPost: nil) }
     replyBar.configure(
@@ -313,32 +113,8 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
 
   /// 列表自带 refreshControl 且 contentInsetAdjustmentBehavior = .never：顶部内白自补。
   override func applyInsets() {
-    let contextHeight = parentModel == nil ? 0 : (parentHeightConstraint?.constant ?? 0)
-    // 顶部让出父楼那一块（父楼随后会随滚动一起滑走，见 updateParentHeaderOffset）。
-    applyBaseInsets(extraTop: max(contextHeight, focusTopInset - view.safeAreaInsets.top))
-    list.contentInsetBottom = max(view.safeAreaInsets.bottom + 72, focusBottomInset)
-    // 父楼与列表同一内容列：不再额外收 12pt（收窄会让父楼比下面的楼中楼窄一圈、
-    // 头像/正文整体右偏 12pt —— 用户报的"严重右偏"就是这个）。
-    let inset = list.horizontalInset
-    parentLeadingConstraint?.constant = inset
-    parentTrailingConstraint?.constant = -inset
-    emptyLeadingConstraint?.constant = inset
-    emptyTrailingConstraint?.constant = -inset
-  }
-
-  /// 顶部父楼随列表一起滚走。
-  ///
-  /// 父楼仍是"列表之外的固定视图"（不进行排布，分页/命中索引都不用动），
-  /// 但每帧按滚动量整体上移，位移与内容顶严格同步 —— 观感与"父楼是列表第一行"
-  /// 完全一致：用户要求它滑出屏幕，而不是常显。
-  private func updateParentHeaderOffset(_ scrollView: UIScrollView) {
-    guard parentModel != nil else { return }
-    let height = parentHeightConstraint?.constant ?? 0
-    guard height > 0 else { return }
-    let travel = min(max(scrollView.contentOffset.y + scrollView.contentInset.top, 0), height)
-    guard abs(travel - lastParentTravel) > 0.5 else { return }
-    lastParentTravel = travel
-    applyParentHeaderOffset()
+    applyBaseInsets()
+    list.contentInsetBottom = view.safeAreaInsets.bottom + 72
   }
 
   override func viewDidAppear(_ animated: Bool) {
@@ -351,12 +127,6 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
     focusReplyIfReady()
-    // context 是固定 chrome 之外唯一允许的 tonal elevation；轮廓固定为 path，
-    // 不让 Core Animation 每次从圆形内容重推离屏阴影。
-    parentSurface.layer.shadowPath = UIBezierPath(
-      roundedRect: parentSurface.bounds,
-      cornerRadius: parentSurface.layer.cornerRadius
-    ).cgPath
   }
 
   // MARK: - 数据
@@ -375,7 +145,6 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     loadGeneration += 1
     let generation = loadGeneration
     if rowPosts.isEmpty {
-      emptySurface.isHidden = true
       showState(.loading)
     }
     let target = needsInitialFocus ? focusID : nil
@@ -408,13 +177,9 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
         }
       } catch {
         guard generation == self.loadGeneration else { return }
-        if self.rowPosts.isEmpty, self.parentModel == nil {
-          self.emptySurface.isHidden = true
+        if self.rowPosts.isEmpty {
           self.showState(.error(error.localizedDescription))
         } else {
-          if self.rowPosts.isEmpty {
-            self.showEmptyConversation()
-          }
           self.pill.showResult(success: false, text: "加载失败")
         }
       }
@@ -431,7 +196,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
         self.isLoadingMore = false
         // 代际不符 = 期间已整页替换：footer 交给新代际的 apply。
         if generation == self.loadGeneration {
-          self.list.footerState = self.hasMore ? .more : .none
+          self.updateFooter()
         }
       }
       do {
@@ -467,24 +232,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     }
     currentPage = page.current
     hasMore = page.hasMore
-    // 父楼是钉住的：没有父楼才走整页空态；有父楼但没有楼中楼时用固定上下文 +
-    // conversation 空态，父楼摘要不能消失。
-    if floorPost == nil, subPosts.isEmpty {
-      emptySurface.isHidden = true
-      parentHost.isHidden = true
-      showState(.empty)
-      return
-    }
-    emptySurface.isHidden = true
-    list.footerState = subPosts.isEmpty ? .none : (hasMore ? .more : .none)
-    // 只有整页替换才换页键；loadMore 同页键追加，避免重绑可见子回复。
     publish(fresh: replacing)
-  }
-
-  /// 外观/字号/网格开关变化后重推之前：父楼模型单独挂在列表之外，它的重建判据
-  /// 只有宽度与帖子 id，看不见这些偏好 —— 不清掉就会拿旧几何顶回去。
-  override func discardReuseMemoForAppearance() {
-    parentModel = nil
   }
 
   override var driverKeyPrefix: String { "subposts-\(threadId)-\(postId)" }
@@ -493,22 +241,21 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
   private final class PreparedSubpostsPage: @unchecked Sendable {
     var models: [TiebaPostRowModel] = []
     var posts: [TiebaThreadPost] = []
-    var parent: TiebaPostRowModel?
     var identities: [TiebaRowDiff.Entry.Identity] = []
   }
 
-  /// 行模型构建：父楼模型单独挂在固定上下文宿主上，主列表只承载子回复。
+  /// 第 0 行有层主时按 context 样式排版，后续子回复沿用 reply 样式。
   ///
   /// 页键 / 宽度闸门 / 发布序号 / 回主守卫归 `TiebaRowPageDriver.publishPrepared`。
   override func publish(fresh: Bool) {
-    let source = subPosts
+    let parentID = floorPost?.id
+    let source = (floorPost.map { [$0] } ?? []) + subPosts
     // 纯追加判据同帖子页：新行以已发布行为前缀（只比 id）⇒ 不换页键 ⇒ 不整页 reload。
     let previousIds = rowPosts.map(\.id)
     let appendOnly =
       !previousIds.isEmpty
       && source.count >= previousIds.count
       && zip(source, previousIds).allSatisfy { $0.id == $1 }
-    let parentPost = floorPost
     let selectedID = focusID
     let authorId = threadAuthorId
     let forum = forumName
@@ -518,21 +265,14 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     let accountUid = TiebaBackgroundSnapshot.shared.uid
     let hideBlocked = TiebaPreferenceSnapshot.bool("hideBlockedContent", default: false)
     let shouldStickToTop = !needsInitialFocus && (list.isHidden || list.isAtTop)
-    let existingParent = parentModel
     let box = PreparedSubpostsPage()
     driver.publishPrepared(fresh: fresh, appendOnly: appendOnly) { key, width in
-      let parentKey = "\(key)-parent"
-      // 父楼模型的重建判据依赖宽度，宽度由驱动传进来。
-      let rebuildParent =
-        parentPost == nil
-        || existingParent == nil
-        || (existingParent?.containerWidth == width) == false
-        || (existingParent?.post.id == parentPost?.id) == false
       var models: [TiebaPostRowModel] = []
       var kept: [TiebaThreadPost] = []
       var identities: [TiebaRowDiff.Entry.Identity] = []
-      for post in source {
-        if hideBlocked {
+      for (index, post) in source.enumerated() {
+        let isParent = index == 0 && post.id == parentID
+        if !isParent && hideBlocked {
           if blockFilter.isUserBlocked(uid: post.authorId, name: post.authorName) { continue }
           if blockFilter.isContentBlocked(post.plainText) { continue }
         }
@@ -540,8 +280,8 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
           pageKey: key,
           index: models.count,
           post: post,
-          isMain: false,
-          canDelete: accountUid.isEmpty == false && post.authorId == accountUid,
+          isMain: isParent,
+          canDelete: !isParent && accountUid.isEmpty == false && post.authorId == accountUid,
           threadAuthorId: authorId,
           toolbar: nil,
           preferences: preferences,
@@ -549,52 +289,26 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
           palette: palette,
           forumName: forum,
           containerWidth: width,
-          isFocusedReply: post.id == selectedID
+          isFocusedReply: !isParent && post.id == selectedID
         ))
         kept.append(post)
         identities.append(TiebaPostRowIdentity.make(post))
       }
-      let parent: TiebaPostRowModel?
-      if let parentPost {
-        if rebuildParent {
-          parent = TiebaPostRowModel(
-            pageKey: parentKey,
-            index: 0,
-            post: parentPost,
-            isMain: true,
-            canDelete: false,
-            threadAuthorId: authorId,
-            toolbar: nil,
-            preferences: preferences,
-            blockFilter: blockFilter,
-            palette: palette,
-            forumName: forum,
-            containerWidth: width,
-            title: ""
-          )
-        } else {
-          parent = existingParent
-        }
-      } else {
-        parent = nil
-      }
       box.models = models
       box.posts = kept
-      box.parent = parent
       box.identities = identities
     } land: { [weak self] key in
       guard let self else { return }
       self.rowPosts = box.posts
-      self.applyParentContext(model: box.parent)
       TiebaPostRowMetrics.shared.prepare(pageKey: key, models: box.models)
+      TiebaKindRowPages.shared.publish(
+        pageKey: key, kinds: Array(repeating: .post, count: box.models.count)
+      )
+      self.list.setPage(pageKey: key, identities: box.identities)
       if box.models.isEmpty {
-        self.showEmptyConversation()
+        self.showState(.empty)
       } else {
-        TiebaKindRowPages.shared.publish(
-          pageKey: key,
-          kinds: Array(repeating: .post, count: box.models.count)
-        )
-        self.list.setPage(pageKey: key, identities: box.identities)
+        self.updateFooter()
         self.showList()
       }
       self.applyInsets()
@@ -613,26 +327,39 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     let centerY = (view.safeAreaInsets.top + list.bounds.height - view.safeAreaInsets.bottom - 72) / 2
     guard centerY > 0 else { return false }
     needsInitialFocus = false
-    let centered = list.centerItem(at: index, viewportMidY: centerY) { top, bottom in
-      self.focusTopInset = top
-      self.focusBottomInset = bottom
-      self.applyInsets()
-    }
+    let centered = list.centerItem(at: index, viewportMidY: centerY)
     needsInitialFocus = !centered
     return centered
   }
 
   // MARK: - 列表事件
 
+  private func updateFooter() {
+    if hasMore {
+      list.footerState = .more
+    } else {
+      list.footerState = rowPosts.count == 1 && rowPosts.first?.id == floorPost?.id ? .emptyConversation : .none
+    }
+  }
+
+  override func handleListEvent(_ event: TiebaKindListEvent) {
+    if case .footerTap = event, list.footerState == .emptyConversation {
+      reload()
+    } else {
+      super.handleListEvent(event)
+    }
+  }
+
   override func handlePostEvent(_ index: Int, _ event: TiebaPostRowEvent) {
     guard rowPosts.indices.contains(index) else { return }
     let post = rowPosts[index]
+    let isParent = index == 0 && post.id == floorPost?.id
     switch event {
     case .avatar:
       guard post.authorId.isEmpty == false else { return }
       TiebaNavigator.shared.navigate(.user(uid: post.authorId))
     case .agree:
-      toggleAgree(post, objType: 2)
+      toggleAgree(post, objType: isParent ? 1 : 2)
     case .copyContent:
       copyContent(post)
     case .copyTitle:
@@ -644,9 +371,9 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
       TiebaSceneHaptics.fire("action-success")
       pill.showResult(success: true, text: "已复制")
     case .reply:
-      openReplyComposer(replySubPost: post)
+      openReplyComposer(replySubPost: isParent ? nil : post)
     case .delete:
-      confirmDeleteSubPost(post)
+      if !isParent { confirmDeleteSubPost(post) }
     case .subPosts, .votePoll:
       break
     case .image(let mediaIndex, let rect):
@@ -657,39 +384,6 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
       guard uid.isEmpty == false else { return }
       TiebaNavigator.shared.navigate(.user(uid: uid))
     case .toggleSeeLz, .selectSort:
-      break
-    }
-  }
-
-  /// 固定父楼摘要是独立的阅读上下文，事件仍走同一组语义闭包。
-  private func handleParentContextEvent(_ event: TiebaPostRowEvent) {
-    guard let post = floorPost else { return }
-    switch event {
-    case .avatar:
-      guard post.authorId.isEmpty == false else { return }
-      TiebaNavigator.shared.navigate(.user(uid: post.authorId))
-    case .user(let uid):
-      guard uid.isEmpty == false else { return }
-      TiebaNavigator.shared.navigate(.user(uid: uid))
-    case .agree:
-      toggleAgree(post, objType: 1)
-    case .copyContent:
-      copyContent(post)
-    case .copyTitle:
-      copyTitle()
-    case .share:
-      share(post: post)
-    case .copyLink:
-      TiebaClipboard.setString(threadURL(postId: post.id))
-      TiebaSceneHaptics.fire("action-success")
-      pill.showResult(success: true, text: "已复制")
-    case .reply:
-      openReplyComposer(replySubPost: nil)
-    case .image(let mediaIndex, let rect):
-      openParentImageBrowser(index: mediaIndex, rect: rect)
-    case .link(let url):
-      TiebaLinkOpener.open(url)
-    case .delete, .subPosts, .votePoll, .toggleSeeLz, .selectSort:
       break
     }
   }
@@ -715,47 +409,20 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
   /// 单行重发（点赞用）：只重建这一行的模型并替换页内那一条，**不整页 publish**。
   /// 改前点赞走 publish(fresh: false)：整页行会被重新测量一遍（几十行 TextKit），
   /// 而这次改动只有红心与计数两个字段。与帖子页 republishRow 同一通道。
-  private func republishChildRow(postId: String) {
-    guard let visibleIndex = rowPosts.firstIndex(where: { $0.id == postId }),
-      let current = TiebaPostRowMetrics.shared.row(pageKey: pageKey, index: visibleIndex),
-      let updated = subPosts.first(where: { $0.id == postId })
-    else { return }
-    let key = pageKey
-    Task { @MainActor in
-      let model = await Task.detached(priority: .userInitiated) {
-        TiebaPostRowModel(replacing: current, post: updated)
-      }.value
-      guard self.pageKey == key else { return }
-      if self.rowPosts.indices.contains(visibleIndex) {
-        self.rowPosts[visibleIndex] = updated
-      }
-      TiebaPostRowMetrics.shared.replace(pageKey: key, index: visibleIndex, model: model)
-      self.list.setPage(
-        pageKey: key,
-        identities: self.rowPosts.map { TiebaPostRowIdentity.make($0) }
-      )
-    }
-  }
-
-  private func republishParentRow() {
-    guard let current = parentModel, let updated = floorPost else { return }
-    let key = pageKey
-    Task { @MainActor in
-      let model = await Task.detached(priority: .userInitiated) {
-        TiebaPostRowModel(replacing: current, post: updated)
-      }.value
-      guard self.pageKey == key, self.floorPost?.id == updated.id else { return }
-      self.applyParentContext(model: model)
-      self.applyInsets()
-      self.view.setNeedsLayout()
-    }
-  }
-
   private func refreshRow(postId: String) {
-    if floorPost?.id == postId {
-      republishParentRow()
-    } else {
-      republishChildRow(postId: postId)
+    guard let index = rowPosts.firstIndex(where: { $0.id == postId }),
+          let current = TiebaPostRowMetrics.shared.row(pageKey: pageKey, index: index),
+          let updated = currentPost(id: postId) else { return }
+    let key = pageKey
+    Task { @MainActor in
+      let model = await Task.detached(priority: .userInitiated) {
+        TiebaPostRowModel(replacing: current, post: updated)
+      }.value
+      guard self.pageKey == key, self.rowPosts.indices.contains(index), self.rowPosts[index].id == postId,
+            self.currentPost(id: postId)?.isAgree == updated.isAgree else { return }
+      self.rowPosts[index] = updated
+      TiebaPostRowMetrics.shared.replace(pageKey: key, index: index, model: model)
+      self.list.setPage(pageKey: key, identities: self.rowPosts.map { TiebaPostRowIdentity.make($0) })
     }
   }
 
@@ -765,8 +432,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     return nil
   }
 
-  /// 点赞：乐观翻转 + 失败回滚。父楼与子回复共用网络路径，但分别刷新固定摘要
-  /// 与 conversation 行，避免父楼重建时连带重绑整页子回复。
+  /// 点赞和失败回滚都只更新对应的行。
   private func toggleAgree(_ post: TiebaThreadPost, objType: Int) {
     guard requireLogin(), runOnce("agree:\(post.id)") else { return }
     let next = post.isAgree == false
@@ -833,27 +499,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
       post: post,
       index: index,
       rect: rect,
-      contextTitle: Self.floorSummary(post)
-    )
-  }
-
-  /// 固定父楼不在 list 里，查看器来源几何直接问父楼行视图；退出时仍按该行现算。
-  private func openParentImageBrowser(index: Int, rect: CGRect) {
-    guard let post = floorPost, let model = parentModel else { return }
-    let items = model.images.compactMap {
-      TiebaPhotoItem(image: $0)
-    }
-    guard items.isEmpty == false else { return }
-    let contextTitle = threadTitle.isEmpty ? Self.floorSummary(post) : threadTitle
-    let source: TiebaPhotoBrowser.SourceFrameProvider = { [weak self] pageIndex in
-      guard let self, let local = self.parentRow.imageRect(at: pageIndex) else { return nil }
-      return self.parentRow.convert(local, to: nil)
-    }
-    TiebaPhotoBrowser.present(
-      items: items,
-      initialIndex: index,
-      transition: TiebaPhotoTransition(frame: rect, contextTitle: contextTitle),
-      sourceFrameProvider: source
+      contextTitle: post.id == floorPost?.id && !threadTitle.isEmpty ? threadTitle : Self.floorSummary(post)
     )
   }
 

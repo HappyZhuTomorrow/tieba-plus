@@ -796,7 +796,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
   private func openParentImageBrowser(index: Int, rect: CGRect) {
     guard let post = floorPost, let model = parentModel else { return }
     let items = model.images.compactMap {
-      TiebaPhotoItem(image: $0, preferences: model.preferences)
+      TiebaPhotoItem(image: $0)
     }
     guard items.isEmpty == false else { return }
     let contextTitle = threadTitle.isEmpty ? Self.floorSummary(post) : threadTitle

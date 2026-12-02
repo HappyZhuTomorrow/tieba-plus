@@ -35,9 +35,9 @@ public struct TiebaPhotoItem: Sendable {
     self.height = CGFloat(height)
   }
 
-  init?(image: TiebaThreadImage, preferences: TiebaPostPreferences) {
+  init?(image: TiebaThreadImage) {
     guard let url = Self.normalizedURL(image.originSrc) ?? Self.normalizedURL(image.src)
-      ?? Self.normalizedURL(image.bigSrc) ?? preferences.displayURL(for: image) else { return nil }
+      ?? Self.normalizedURL(image.bigSrc) else { return nil }
     self.init(
       url: url, thumbUrl: nil, animatedUrl: Self.normalizedURL(image.bigSrc),
       isLong: image.isTall, width: image.width, height: image.height
@@ -56,7 +56,8 @@ public struct TiebaPhotoItem: Sendable {
 
   /// 贴吧图源 http:// 一律升级 https（与 TiebaNuke.secureURL 同约定）。
   static func normalizedURL(_ raw: String) -> URL? {
-    TiebaImageURL.normalized(raw)
+    guard !raw.isEmpty else { return nil }
+    return TiebaImageURL.normalized(raw)
   }
 }
 

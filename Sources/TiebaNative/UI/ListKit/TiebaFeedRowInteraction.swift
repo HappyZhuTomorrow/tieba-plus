@@ -128,16 +128,13 @@ enum TiebaFeedRowInteraction {
       mediaIndexes.append(offset)
       items.append(
         TiebaPhotoItem(
-          url: entry.animatedURL ?? url,
-          thumbUrl: url,
+          url: url,
+          thumbUrl: nil,
           originUrl: entry.originURL,
-          // 显式带上动图档（url 已经优先取它，这里让查看器的探测意图与档位一致；
-          // 与 url 相同时 init 会归一成 nil，行为不变）。
           animatedUrl: entry.animatedURL,
           isLong: entry.isLong,
           width: entry.width,
-          height: entry.height,
-          canViewOriginal: entry.showOriginalBtn
+          height: entry.height
         )
       )
     }

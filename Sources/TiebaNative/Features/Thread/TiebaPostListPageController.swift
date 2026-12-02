@@ -321,7 +321,7 @@ class TiebaPostListPageController: UIViewController {
           let model = TiebaPostRowMetrics.shared.row(pageKey: pageKey, index: rowIndex)
     else { return }
     let items = model.images.compactMap {
-      TiebaPhotoItem(image: $0, preferences: model.preferences)
+      TiebaPhotoItem(image: $0)
     }
     guard !items.isEmpty else { return }
     // 页号 == 行内图片下标（仅 url 非法的条目被丢弃）；退出时按当前页现算矩形

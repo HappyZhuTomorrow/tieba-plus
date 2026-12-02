@@ -1,5 +1,4 @@
-// 发现 tab 根屏：紧凑 iOS 26 玻璃分段（推荐 | 关注 | 热榜）+ 三个常驻子页。
-// 分段指示器跟手、切页淡入 + 轻微位移/弹簧收势；子页滚动只在跨阈值时收缩 chrome。
+// 首页的三个子页常驻，标签点击和横向翻页共用同一个分页控制器。
 import UIKit
 
 final class TiebaExploreViewController: UIViewController, TiebaTabReselectable, TiebaNativeScreen {
@@ -240,11 +239,12 @@ final class TiebaExploreViewController: UIViewController, TiebaTabReselectable, 
     }
     if let pendingIndex {
       self.pendingIndex = nil
-      goToPage(pendingIndex)
+      if pendingIndex != index {
+        goToPage(pendingIndex)
+        return
+      }
     }
-    if !isPaging {
-      segmented.setSelectedSegmentIndex(index, animated: view.window != nil, notify: false)
-    }
+    segmented.setSelectedSegmentIndex(index, animated: view.window != nil, notify: false)
   }
 
   private func configureChromeReporting() {
@@ -289,7 +289,6 @@ final class TiebaExploreViewController: UIViewController, TiebaTabReselectable, 
     chromeIsCompact = shouldCompact
     segmented.setChromeCompact(shouldCompact, animated: animated)
   }
-
 }
 
 extension TiebaExploreViewController: UIPageViewControllerDataSource, UIPageViewControllerDelegate {

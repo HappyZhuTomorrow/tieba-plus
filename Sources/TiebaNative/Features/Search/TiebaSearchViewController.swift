@@ -585,7 +585,7 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
         switch actionIndex {
         case 1: shareThread(thread)
         case 2: toggleLike(thread, index: index)
-        default: openThread(thread)
+        default: openThread(thread, at: index)
         }
       case "showMore":
         guard !thread.id.isEmpty, expandedIds.insert(thread.id).inserted else { return }
@@ -595,12 +595,12 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
         // 转发引用卡 → 原帖；老数据缺 tid 退回整卡进帖。
         if let quoteId = TiebaFeedRowInteraction.quotedThreadId(in: thread.row) {
           TiebaSceneHaptics.fire("press")
-          TiebaNavigator.shared.navigate(.thread(id: quoteId))
+          TiebaNavigator.shared.navigate(.thread(id: quoteId), from: list.threadCardSource(at: index))
         } else {
-          openThread(thread)
+          openThread(thread, at: index)
         }
       default:
-        openThread(thread)
+        openThread(thread, at: index)
       }
     case .forum:
       guard forumHits.indices.contains(index) else { return }
@@ -690,10 +690,10 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
     }
   }
 
-  private func openThread(_ hit: TiebaSearchAPI.ThreadHit) {
+  private func openThread(_ hit: TiebaSearchAPI.ThreadHit, at index: Int) {
     guard !hit.id.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
-    TiebaNavigator.shared.navigate(.thread(id: hit.id))
+    TiebaNavigator.shared.navigate(.thread(id: hit.id), from: list.threadCardSource(at: index))
   }
 
   private func shareThread(_ hit: TiebaSearchAPI.ThreadHit) {

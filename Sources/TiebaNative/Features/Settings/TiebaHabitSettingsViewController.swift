@@ -59,7 +59,7 @@ final class TiebaHabitSettingsViewController: TiebaFormPageController {
   private func refreshDisplayedValues() {
     setFlag("homePageShowHistoryForum", default: true)
     setFlag("forumListSingle", default: true)
-    setFlag("wideScreenSplitEnabled", default: true)
+    setFlag("wideScreenSplitEnabled", default: false)
     setFlag("incognitoMode", default: false)
     setFlag("useBuiltInBrowser", default: true)
     setFlag("navBarDoubleTapToTop", default: true)
@@ -160,7 +160,7 @@ final class TiebaHabitSettingsViewController: TiebaFormPageController {
         title: "浏览",
         rows: [
           toggle(
-            "wideScreenSplitEnabled", "大屏自动双列分栏", "rectangle.split.2x1", default: true,
+            "wideScreenSplitEnabled", "大屏自动双列分栏", "rectangle.split.2x1", default: false,
             subtitle: "开启后在 iPad / iPhone Duo 展开态点开动态或贴吧帖子自动左右分栏（新版）；关闭则点击后保持单列全屏打开（旧版），也可在动态/贴吧顶栏一键切换"),
           toggle("incognitoMode", "无痕模式", "theatermasks.fill", default: false),
           toggle("useBuiltInBrowser", "使用内置浏览器", "safari.fill", default: true),

@@ -723,24 +723,24 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
       publish(fresh: false)
     case "action":
       switch actionIndex {
-      case 0: openThread(row)
+      case 0: openThread(row, at: index)
       case 1: shareThread(row)
       case 2: toggleLike(row)
       default: break
       }
     case "media":
       // 真图点击已由原生查看器直开；到这里的只有视频 poster（进帖）。
-      openThread(row)
+      openThread(row, at: index)
     case "quote":
       // 转发引用卡 → 原帖；老数据缺 tid 退回整卡进帖。
       if let quoteId = TiebaFeedRowInteraction.quotedThreadId(in: row) {
         TiebaSceneHaptics.fire("press")
-        navigateToThread(id: quoteId)
+        navigateToThread(id: quoteId, source: list.threadCardSource(at: index))
       } else {
-        openThread(row)
+        openThread(row, at: index)
       }
     default:
-      openThread(row)
+      openThread(row, at: index)
     }
   }
 
@@ -828,17 +828,17 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
     }
   }
 
-  private func openThread(_ row: [String: Any]) {
+  private func openThread(_ row: [String: Any], at index: Int) {
     let id = TiebaSimpleRowParser.string(row["id"]) ?? ""
     guard !id.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
-    navigateToThread(id: id)
+    navigateToThread(id: id, source: list.threadCardSource(at: index))
   }
 
-  private func navigateToThread(id: String) {
+  private func navigateToThread(id: String, source: TiebaThreadCardSource? = nil) {
     guard !id.isEmpty else { return }
     if onOpenThread?(id) == true { return }
-    TiebaNavigator.shared.navigate(.thread(id: id))
+    TiebaNavigator.shared.navigate(.thread(id: id), from: source)
   }
 
   private func shareThread(_ row: [String: Any]) {

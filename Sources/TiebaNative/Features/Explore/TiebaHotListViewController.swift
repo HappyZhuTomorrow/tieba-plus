@@ -352,7 +352,15 @@ final class TiebaHotListViewController: UIViewController, TiebaTabReselectable {
     ) == true {
       return
     }
-    TiebaNavigator.shared.navigate(.thread(id: id))
+    TiebaNavigator.shared.navigate(.thread(id: id), from: { [weak self] in
+      guard let self else { return nil }
+      for path in self.collectionView.indexPathsForVisibleItems where self.threads.indices.contains(path.item) {
+        if TiebaSimpleRowParser.string(self.threads[path.item].row["id"]) == id {
+          return (self.collectionView.cellForItem(at: path) as? TiebaHotListCell)?.cardView
+        }
+      }
+      return nil
+    })
   }
 
   private func openForum(_ index: Int) {
@@ -603,7 +611,7 @@ final class TiebaHotListCell: UICollectionViewCell {
     tiebaColor(from: "#FFCC00") ?? .systemYellow,
   ]
 
-  private let cardView = UIView()
+  let cardView = UIView()
   private let rowHairline = UIView()
   private var rowHairlineHeight: NSLayoutConstraint?
   private let rankBadge = UIView()

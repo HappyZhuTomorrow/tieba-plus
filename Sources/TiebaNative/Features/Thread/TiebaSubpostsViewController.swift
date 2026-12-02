@@ -815,6 +815,16 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
   private func openThread() {
     guard !threadId.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
+    if let panel = navigationController as? TiebaSubpostsPanel {
+      let parentRoute = (panel.presentingViewController as? UINavigationController)?
+        .topViewController as? TiebaRouteHostViewController
+      let id = threadId
+      panel.dismiss(animated: true) {
+        if case .thread(let original, _, _, _)? = parentRoute?.route, original == id { return }
+        TiebaNavigator.shared.navigate(.thread(id: id))
+      }
+      return
+    }
     TiebaNavigator.shared.navigate(.thread(id: threadId))
   }
 

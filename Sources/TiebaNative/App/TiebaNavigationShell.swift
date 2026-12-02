@@ -411,6 +411,15 @@ extension TiebaMainTabBarController: UITabBarControllerDelegate {
 
 /// 一屏一个宿主 VC，视图体由原生页面（TiebaNativeRouteTable 登记）提供。
 public final class TiebaRouteHostViewController: UIViewController {
+  var threadCardSource: TiebaThreadCardSource?
+
+  func configureCardTransition(from source: @escaping TiebaThreadCardSource) {
+    threadCardSource = source
+    if #available(iOS 18.0, *), !UIAccessibility.isReduceMotionEnabled {
+      preferredTransition = .zoom { _ in source() }
+    }
+  }
+
   public let route: TiebaRoute
   public let hostId: Int
 

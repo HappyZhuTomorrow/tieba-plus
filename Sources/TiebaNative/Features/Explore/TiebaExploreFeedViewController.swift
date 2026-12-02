@@ -580,7 +580,7 @@ final class TiebaExploreFeedViewController: UIViewController, TiebaTabReselectab
       publishInPlace()
     case "action":
       switch actionIndex {
-      case 0: openThread(thread)
+      case 0: openThread(thread, at: index)
       case 1: shareThread(thread)
       case 2: toggleLike(thread)
       default: break
@@ -588,18 +588,18 @@ final class TiebaExploreFeedViewController: UIViewController, TiebaTabReselectab
     case "media":
       // 真图点击已由原生查看器直开；到这里的只有视频 poster（进帖）。
       guard !hasImageMedia(thread) else { return }
-      openThread(thread)
+      openThread(thread, at: index)
     case "quote":
       // 转发引用卡 → 原帖；老数据缺 tid 退回整卡进帖。
       if let quoteId = TiebaFeedRowInteraction.quotedThreadId(in: thread) {
         TiebaSceneHaptics.fire("press")
         if onOpenThread?(quoteId, nil, nil, nil) == true { return }
-        TiebaNavigator.shared.navigate(.thread(id: quoteId))
+        TiebaNavigator.shared.navigate(.thread(id: quoteId), from: list.threadCardSource(at: index))
       } else {
-        openThread(thread)
+        openThread(thread, at: index)
       }
     default:
-      openThread(thread)
+      openThread(thread, at: index)
     }
   }
 
@@ -673,7 +673,7 @@ final class TiebaExploreFeedViewController: UIViewController, TiebaTabReselectab
     return (value(thread, "id"), nil)
   }
 
-  private func openThread(_ thread: [String: Any]) {
+  private func openThread(_ thread: [String: Any], at index: Int) {
     let target = resolvedThreadTarget(thread)
     guard !target.threadId.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
@@ -687,7 +687,7 @@ final class TiebaExploreFeedViewController: UIViewController, TiebaTabReselectab
     ) == true {
       return
     }
-    TiebaNavigator.shared.navigate(.thread(id: target.threadId, postId: target.replyPostId))
+    TiebaNavigator.shared.navigate(.thread(id: target.threadId, postId: target.replyPostId), from: list.threadCardSource(at: index))
   }
 
   private func shareThread(_ thread: [String: Any]) {

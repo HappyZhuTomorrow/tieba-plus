@@ -586,26 +586,26 @@ final class TiebaUserProfileViewController: UIViewController, TiebaNativeScreen 
       switch actionIndex {
       case 1: shareThread(row)
       case 2: toggleLike(index)
-      default: openThread(row)
+      default: openThread(row, at: index)
       }
     case "quote":
       // 转发引用卡 → 原帖；老数据缺 tid 退回整卡进帖。
       if let quoteId = TiebaFeedRowInteraction.quotedThreadId(in: row) {
         TiebaSceneHaptics.fire("press")
-        TiebaNavigator.shared.navigate(.thread(id: quoteId))
+        TiebaNavigator.shared.navigate(.thread(id: quoteId), from: list.threadCardSource(at: index))
       } else {
-        openThread(row)
+        openThread(row, at: index)
       }
     default:
-      openThread(row)
+      openThread(row, at: index)
     }
   }
 
-  private func openThread(_ row: [String: Any]) {
+  private func openThread(_ row: [String: Any], at index: Int) {
     let id = TiebaSimpleRowParser.string(row["threadId"]) ?? ""
     guard !id.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
-    TiebaNavigator.shared.navigate(.thread(id: id))
+    TiebaNavigator.shared.navigate(.thread(id: id), from: list.threadCardSource(at: index))
   }
 
   private func openForum(_ name: String) {

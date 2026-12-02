@@ -326,7 +326,7 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
     switch event {
     case .rowTap(let index, _, _):
       guard hits.indices.contains(index) else { return }
-      openPost(hits[index])
+      openPost(hits[index], at: index)
     case .reachEnd, .footerTap:
       loadMore()
     case .refreshRequested:
@@ -340,7 +340,7 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
   /// 带 pid 的结果直达楼中楼；无 pid 退化进主帖。
   /// 「上一级回复」卡由楼中楼自身的 floorPost 提供（服务端随响应下发），
   /// 不再需要旧 JS 的 parentPostCache 快照。
-  private func openPost(_ hit: TiebaSearchAPI.PostHit) {
+  private func openPost(_ hit: TiebaSearchAPI.PostHit, at index: Int) {
     guard !hit.threadId.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
     // 回复命中（type=2）→ 带 pid 直达楼中楼；主贴命中（type=1，pid 只是代表楼）
@@ -359,7 +359,7 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
       )
       return
     }
-    TiebaNavigator.shared.navigate(.thread(id: hit.threadId))
+    TiebaNavigator.shared.navigate(.thread(id: hit.threadId), from: list.threadCardSource(at: index))
   }
 }
 

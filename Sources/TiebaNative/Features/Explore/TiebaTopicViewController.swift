@@ -381,7 +381,7 @@ final class TiebaTopicViewController: UIViewController, TiebaNativeScreen {
       // 转发引用卡 → 原帖；老数据缺 tid 退回整卡进帖。
       if let quoteId = TiebaFeedRowInteraction.quotedThreadId(in: threads[index]) {
         TiebaSceneHaptics.fire("press")
-        TiebaNavigator.shared.navigate(.thread(id: quoteId))
+        TiebaNavigator.shared.navigate(.thread(id: quoteId), from: list.threadCardSource(at: index))
       } else {
         openThread(index)
       }
@@ -410,7 +410,7 @@ final class TiebaTopicViewController: UIViewController, TiebaNativeScreen {
     let id = value(index, "id")
     guard !id.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
-    TiebaNavigator.shared.navigate(.thread(id: id))
+    TiebaNavigator.shared.navigate(.thread(id: id), from: list.threadCardSource(at: index))
   }
 
   private func shareThread(_ index: Int) {

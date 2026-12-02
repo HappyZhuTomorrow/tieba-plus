@@ -507,7 +507,8 @@ final class TiebaMessageListViewController: UIViewController, TiebaNotifications
     TiebaSceneHaptics.fire("press")
     // postId 空 = 只进主帖（原 ?postId= 查询串的类型化等价）。
     TiebaNavigator.shared.navigate(
-      .thread(id: item.threadId, postId: item.postId.isEmpty ? nil : item.postId)
+      .thread(id: item.threadId, postId: item.postId.isEmpty ? nil : item.postId),
+      from: list.threadCardSource(at: index)
     )
   }
 

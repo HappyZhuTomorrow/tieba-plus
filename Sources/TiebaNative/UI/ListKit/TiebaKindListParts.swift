@@ -161,6 +161,9 @@ final class TiebaKindListFeedCell: UICollectionViewCell {
     rowView.apply(pageKey: pageKey, index: index, model: model)
   }
 
+  var transitionCard: UIView { rowView.cardView }
+  var displayedThreadID: String? { rowView.model?.threadId }
+
   var renderedModelWidth: CGFloat? { rowView.renderedModelWidth }
 
   func applyPalette(_ palette: TiebaFeedRowPalette) {

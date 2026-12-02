@@ -18,7 +18,7 @@ final class TiebaForumSplitViewController: UIViewController, TiebaNativeScreen {
   private var isDetailExpanded = false
   private var lastCanShowSplit = false
   /// 宽屏布局模式偏好：true = 自动双列分栏（新版）；false = 点击保持单列全屏推入（旧版）。
-  private var isSplitModeEnabled = TiebaPreferences.bool(splitPreferenceKey, default: true)
+  private var isSplitModeEnabled = TiebaPreferences.bool(splitPreferenceKey, default: false)
   private nonisolated(unsafe) var prefToken: NSObjectProtocol?
 
   private let forumContainer = UIView()
@@ -234,7 +234,7 @@ final class TiebaForumSplitViewController: UIViewController, TiebaNativeScreen {
   }
 
   private func syncSplitModePreference() {
-    let latest = TiebaPreferences.bool(Self.splitPreferenceKey, default: true)
+    let latest = TiebaPreferences.bool(Self.splitPreferenceKey, default: false)
     guard latest != isSplitModeEnabled else { return }
     isSplitModeEnabled = latest
     if !latest, hasDetail {

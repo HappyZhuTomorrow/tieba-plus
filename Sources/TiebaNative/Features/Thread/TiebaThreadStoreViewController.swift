@@ -284,9 +284,9 @@ final class TiebaThreadStoreViewController: UIViewController, TiebaNativeScreen 
       // 转发引用卡 → 原帖；老数据缺 tid 或非引用区退回整卡进帖。
       if region == "quote", let quoteId = TiebaFeedRowInteraction.quotedThreadId(in: rows[index]) {
         TiebaSceneHaptics.fire("press")
-        TiebaNavigator.shared.navigate(.thread(id: quoteId))
+        TiebaNavigator.shared.navigate(.thread(id: quoteId), from: list.threadCardSource(at: index))
       } else {
-        openThread(rows[index])
+        openThread(rows[index], at: index)
       }
     case .swipeAction(let index, let action):
       guard action == "uncollect", rows.indices.contains(index) else { return }
@@ -320,11 +320,11 @@ final class TiebaThreadStoreViewController: UIViewController, TiebaNativeScreen 
     }
   }
 
-  private func openThread(_ row: [String: Any]) {
+  private func openThread(_ row: [String: Any], at index: Int) {
     let id = TiebaSimpleRowParser.string(row["threadId"]) ?? ""
     guard !id.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
-    TiebaNavigator.shared.navigate(.thread(id: id, fromFavorites: true))
+    TiebaNavigator.shared.navigate(.thread(id: id, fromFavorites: true), from: list.threadCardSource(at: index))
   }
 
   // MARK: - 取消收藏 / 撤销

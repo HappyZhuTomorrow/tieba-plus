@@ -1406,6 +1406,27 @@ public final class TiebaKindListContentView: UIView {
     TiebaThreadSnapshots.set(snapshot)
   }
 
+  /// 关闭详情时重新查找可见卡片，避免收藏、刷新或复用后缩回另一行。
+  func threadCardSource(at index: Int) -> TiebaThreadCardSource {
+    let path = IndexPath(item: index, section: 0)
+    let cell = collectionView.cellForItem(at: path) as? TiebaKindListFeedCell
+    let threadID = cell?.displayedThreadID
+    let identity = contentIdentity(at: index)
+    return { [weak self] in
+      guard let self else { return nil }
+      let visible = self.collectionView.indexPathsForVisibleItems
+      func matches(_ path: IndexPath) -> Bool {
+        if let identity, self.contentIdentity(at: path.item) == identity { return true }
+        guard let threadID, !threadID.isEmpty,
+              let feed = self.collectionView.cellForItem(at: path) as? TiebaKindListFeedCell else { return false }
+        return feed.displayedThreadID == threadID
+      }
+      guard let match = (visible.contains(path) && matches(path) ? path : visible.first(where: matches)),
+            let cell = self.collectionView.cellForItem(at: match) else { return nil }
+      return (cell as? TiebaKindListFeedCell)?.transitionCard ?? cell.contentView
+    }
+  }
+
   private func handleTap(at indexPath: IndexPath, point: CGPoint) {
     guard !pageKey.isEmpty else { return }
     let index = indexPath.item

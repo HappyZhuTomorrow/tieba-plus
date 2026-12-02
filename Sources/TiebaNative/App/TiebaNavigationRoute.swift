@@ -14,6 +14,7 @@ import Foundation
 /// 其余一律压栈。
 public enum TiebaRoutePresentation: Equatable {
   case push
+  case subpostsPanel
   case sheet(detents: [CGFloat], grabber: Bool, cornerRadius: CGFloat)
 }
 
@@ -70,7 +71,7 @@ public enum TiebaRouteTable {
     entry("forum/[name]/rules", title: "吧规"),
     entry("forum/[name]/search", title: "吧内搜索"),
     entry("thread/[id]", title: ""),
-    entry("thread/[id]/subposts", title: "楼中楼"),
+    entry("thread/[id]/subposts", title: "楼中楼", presentation: .subpostsPanel),
     entry("search/index", title: "搜索"),
     entry("user/[uid]", title: ""),
     entry("im/chat/[uid]", title: "私信"),

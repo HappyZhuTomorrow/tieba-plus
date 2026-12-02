@@ -1,4 +1,3 @@
-import Hero
 import Nuke
 import NukeExtensions
 import UIKit
@@ -71,8 +70,16 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
   /// 每 tab 独立栈上。按"当前屏"语义工作的查询必须走这里，否则两套栈各说各话
   ///（手机上 goBack 会因 tab 栈只有一层而返回 false：返回没反应）。
   private var activeNav: UINavigationController? {
+    if let panel = presentedSubpostsPanel { return panel }
     if let shellNav, shellNav.viewControllers.count > 1 { return shellNav }
     return currentNav
+  }
+
+  private var presentedSubpostsPanel: TiebaSubpostsPanel? {
+    var panel = (shellNav?.presentedViewController as? TiebaSubpostsPanel)
+      ?? (currentNav?.presentedViewController as? TiebaSubpostsPanel)
+    while let next = panel?.presentedViewController as? TiebaSubpostsPanel { panel = next }
+    return panel
   }
 
   private var hostCounter = 0
@@ -154,10 +161,6 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
       let nav = TiebaRootNavigationController(rootViewController: host)
       nav.delegate = self
       nav.setNavigationBarHidden(true, animated: false)
-      // Hero 默认关闭；帖子页改直接骨架屏后连进帖这一跳也不开（见 armHero）。
-      // ⚠️ 开启会把现有 delegate 存进 previousNavigationDelegate 并转发 willShow/didShow，
-      // 而本仓顶栏系统靠 didShow 驱动 ⇒ 必须先设本仓 delegate 再开 Hero（本行之上已设）。
-      nav.hero.navigationAnimationType = .auto
       tabNavs[idx] = nav
       if #unavailable(iOS 18.0) {
         // 降级：iOS 17 用经典 UITabBarItem（无 UITab / preferredPlacement /
@@ -341,24 +344,13 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
     return true
   }
 
-  /// 当前所有页面跳转都走系统原生 push（Hero 只在"点卡片进帖"那一跳短暂开过，
-  /// 帖子页改为直接骨架屏后配对目标已不存在，见下方实现注释）。
-  ///
-  /// 回归说明：Hero 在没有配对视图时会回落成它自己的 push（整页位移 + 给整棵视图树
-  /// 拍快照），明显慢于系统原生（用户实测"进吧/进设置过渡很卡"）。若将来恢复
-  /// "已知主贴预览卡"，再把 fromCard 判据接回来。
-  private func armHero(for route: TiebaRoute, target: UINavigationController?) {
-    guard let nav = target else { return }
-    MainActor.assumeIsolated {
-      // 帖子页已改为"进帖直接骨架屏"（不再有 KnownPostCard 作为 Hero 配对目标）：
-      // Hero 无配对视图会回落成它自己的整页 push（整页位移 + 给整棵视图树拍快照，
-      // 明显慢于系统原生），因此这一跳也改走系统原生 push。
-      // Hero 转场本身未删，将来若恢复"已知主贴预览卡"再把配对逻辑接回来。
-      nav.hero.isEnabled = false
-    }
+  @discardableResult
+  func navigate(_ route: TiebaRoute, from card: TiebaThreadCardSource?) -> Bool {
+    pushRoute(route, card: card)
+    return true
   }
 
-  private func pushRoute(_ route: TiebaRoute) {
+  private func pushRoute(_ route: TiebaRoute, card: TiebaThreadCardSource? = nil) {
     guard let nav = currentNav else { return }
     // 连点去重：同一路由 450ms 内只认一次（原 RN 侧靠 Pressable 的按压态挡，
     // 原生栏按钮没有那层，快速双击会压出两屏同样内容）。
@@ -374,9 +366,7 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
     } ?? false
     // 二级页压到哪条栈：iPad 全屏 / iPhone Duo 展开内屏（regular×regular）压每 tab 独立栈；
     // 紧凑态（手机 / 折叠外屏 / 窄分屏）压根容器栈，避免底栏玻璃 dock 残留。
-    let targetNav: UINavigationController = usesRegularSidebar ? nav : (shellNav ?? nav)
-
-    armHero(for: route, target: targetNav)
+    let targetNav: UINavigationController = presentedSubpostsPanel ?? (usesRegularSidebar ? nav : (shellNav ?? nav))
 
     let host = makeHost(route: route, eager: true)
     let entry = TiebaRouteTable.entry(named: route.name)
@@ -389,7 +379,16 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
       if #unavailable(iOS 18.0) {
         host.hidesBottomBarWhenPushed = true
       }
+      if case .thread = route, let card {
+        MainActor.assumeIsolated { host.configureCardTransition(from: card) }
+      }
       targetNav.pushViewController(host, animated: true)
+    case .subpostsPanel:
+      MainActor.assumeIsolated {
+        let panel = TiebaSubpostsPanel(rootViewController: host)
+        panel.delegate = self
+        targetNav.present(panel, animated: true)
+      }
     case .sheet(let detents, let grabber, let cornerRadius):
       // 表单要自带导航栏才能显示标题与 headerRight（登录页有"登录帮助"按钮、
       // 且 headerBackVisible: false —— 只能拖拽关闭，所以标题必现）。
@@ -434,6 +433,10 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
       pruneHosts()
       return true
     }
+    if nav is TiebaSubpostsPanel, nav.viewControllers.count == 1 {
+      nav.dismiss(animated: true)
+      return true
+    }
     if nav.viewControllers.count > 1 {
       nav.popViewController(animated: true)
       pruneHosts()
@@ -452,7 +455,7 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
   public var canGoBack: Bool {
     guard let nav = activeNav else { return false }
     if nav.presentedViewController != nil { return true }
-    return nav.viewControllers.count > 1
+    return nav is TiebaSubpostsPanel || nav.viewControllers.count > 1
   }
 
   public func selectTab(_ index: Int) {
@@ -686,6 +689,19 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
 // MARK: - 导航栏可见性（逐屏）
 
 extension TiebaNavigator: UINavigationControllerDelegate {
+  public func navigationController(
+    _ navigationController: UINavigationController,
+    animationControllerFor operation: UINavigationController.Operation,
+    from fromVC: UIViewController,
+    to toVC: UIViewController
+  ) -> UIViewControllerAnimatedTransitioning? {
+    let host = (operation == .pop ? fromVC : toVC) as? TiebaRouteHostViewController
+    guard let source = host?.threadCardSource else { return nil }
+    // iOS 18 起由 UIKit 同时负责缩放和交互式返回。
+    if #available(iOS 18.0, *), !UIAccessibility.isReduceMotionEnabled { return nil }
+    return TiebaCardAnimator(opening: operation == .push, source: source)
+  }
+
   /// 每屏的导航栏形态不同（tab 根屏 / webview / 更多 无栏，其余有栏）。
   /// 必须在 willShow 里无动画设置——放到 viewWillAppear 里会跟着转场一起滑，
   /// 表现为"栏从上面压下来"。
@@ -695,7 +711,7 @@ extension TiebaNavigator: UINavigationControllerDelegate {
     animated: Bool
   ) {
     applyBarVisibility(shouldHideBar(in: viewController), to: navigationController)
-    syncTabChrome(for: navigationController)
+    if !(navigationController is TiebaSubpostsPanel) { syncTabChrome(for: navigationController) }
   }
 
   public func navigationController(
@@ -706,18 +722,14 @@ extension TiebaNavigator: UINavigationControllerDelegate {
     // 转场落定后按**实际栈顶**再校一次：右滑中途松手（转场取消）时栈顶仍是原页，
     // willShow 已按目标页隐过栏，这里把栏还给仍在上面的那一屏。
     applyBarVisibility(shouldHideBar(in: viewController), to: navigationController)
-    syncTabChrome(for: navigationController)
+    if !(navigationController is TiebaSubpostsPanel) { syncTabChrome(for: navigationController) }
     // 滚动视图的跟踪关联由各宿主 VC 自己在 viewDidLayoutSubviews 里做
     // （setContentScrollView 是子 VC 的职责，容器没有替它设的 API）。
     // 转场完成即重扫（原来监听未公开的 UINavigationControllerDidShowNotification，
     // 2026-09-13 改为走这个公开回调）：push/pop 动画期间 RunLoop 处于 tracking
     // 模式，动画结束后新 bar 已建成但还没被处理（"进帖子页无效果"的 timing 缺口）。
     _ = TiebaChrome.forceNavBarLiquidGlass()
-    // 转场一结束就关 Hero：这样"进入"用魔改，**返回与后续跳转全走系统原生**
-    //（Hero 只在 push 那一刻被读，pop 时已关 ⇒ 系统 push/pop 动画）。
-    // 这里是 UINavigationControllerDelegate 的回调（协议方法本身就在主 actor），
-    // 直接写即可 —— 原来的 MainActor.assumeIsolated 是多余的。
-    if navigationController.hero.isEnabled { navigationController.hero.isEnabled = false }
+
   }
 
   /// 该屏是否无栏（tab 根屏 / webview / thread/[id]/more）。

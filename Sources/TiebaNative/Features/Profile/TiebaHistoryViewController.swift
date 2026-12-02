@@ -446,7 +446,7 @@ final class TiebaHistoryViewController: UIViewController, TiebaNativeScreen {
       rebuildRows()
       publish(fresh: false)
     default:
-      openThread(entry)
+      openThread(entry, at: index)
     }
   }
 
@@ -471,11 +471,11 @@ final class TiebaHistoryViewController: UIViewController, TiebaNativeScreen {
     }
   }
 
-  private func openThread(_ entry: TiebaHistoryEntry) {
+  private func openThread(_ entry: TiebaHistoryEntry, at index: Int) {
     let id = entry.threadId.isEmpty ? entry.id : entry.threadId
     guard !id.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
-    TiebaNavigator.shared.navigate(.thread(id: id))
+    TiebaNavigator.shared.navigate(.thread(id: id), from: list.threadCardSource(at: index))
   }
 
   private func openForum(_ name: String) {

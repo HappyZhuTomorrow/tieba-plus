@@ -128,7 +128,7 @@ final class TiebaHomeWelcomeView: UIView {
       self?.onExplore?()
     }, for: .touchUpInside)
     exploreButton.accessibilityLabel = "先看看推荐"
-    exploreButton.accessibilityHint = "前往动态页浏览推荐内容"
+    exploreButton.accessibilityHint = "前往首页浏览推荐内容"
 
     loginButton.setContentHuggingPriority(.required, for: .horizontal)
     exploreButton.setContentHuggingPriority(.required, for: .horizontal)

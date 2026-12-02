@@ -545,6 +545,10 @@ public final class TiebaRouteHostViewController: UIViewController {
   /// （页面被拆/换容器）、或结构纪元前进了（页面级滚动视图挂载/栏结构变化推
   /// 纪元，见 TiebaChrome.markChromeDirty）。
   func scrollViewForSystem() -> UIScrollView? {
+    // 首页横向分页与信息流同高，系统栏应跟踪当前页的纵向列表。
+    if let explore = nativeChild as? TiebaExploreSplitViewController, let list = explore.feedScrollView {
+      return list
+    }
     if let cached = cachedPrimaryScrollView,
       cached.window != nil,
       resolvedEpoch == TiebaChrome.structuralEpoch

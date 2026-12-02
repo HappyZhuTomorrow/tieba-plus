@@ -50,7 +50,7 @@ open class JXZoomPresentAnimator: NSObject, UIViewControllerAnimatedTransitionin
         } else {
             // targetIV 不可用（图片未加载），基于缩略图的比例计算目标位置
             let containerSize = container.bounds.size
-            let originSize = thumbnailView.bounds.size
+            let originSize = (thumbnailView as? UIImageView)?.image?.size ?? thumbnailView.bounds.size
             guard originSize.width > 0, originSize.height > 0 else {
                 fallbackToFade(toView: toView, duration: duration, ctx: ctx)
                 return

@@ -10,91 +10,37 @@ import UIKit
 /// public + Sendable：present（公开入口）的入参，跨主队列派发只带值。
 public struct TiebaPhotoItem: Sendable {
   let url: URL
-  let thumbUrl: URL?
-  /// 原图档（行模型 originURL）：nil = 该图没有原图档，菜单不展示「保存原图」。
   let originUrl: URL?
-  /// 动图档（帖页 big_cdn_src / 动态页 src_pic）：GIF 判定与播放**优先**用它。
-  /// nil = 服务端没给独立动图档，判定退到 url / originUrl（见 gifProbeCandidates）。
-  /// [修复 2026-10-06] 原来查看器拿显示档（cdn_src 的 g=0 档）做 HEAD 探测，而线上
-  /// 取证显示该档对六成动图返回静态 JPEG ⇒ 点开永远不动（用户实测的"识别了但不播"）。
   let animatedUrl: URL?
-  let isGif: Bool
   let isLong: Bool
-  /// 服务端「显示查看原图按钮」（Media.show_original_btn，proto 字段 20；GIF 恒
-  /// 为 0）：true 且该页当前展示的不是原图时，菜单才出现「查看原图」。
-  let canViewOriginal: Bool
   let width: CGFloat
   let height: CGFloat
 
   public init(
     url: URL,
-    thumbUrl: URL?,
+    thumbUrl _: URL?,
     originUrl: URL? = nil,
     animatedUrl: URL? = nil,
-    // [修复] 给默认值：列表侧（ForumVC / UserProfileVC / FeedRowInteraction）构造查看器项时
-    // 并不预知该图是不是 GIF（服务端对 GIF 无元数据标记，判定只能靠字节嗅探）。
-    // 默认 false = 走显示档处理器（列表要的静态压缩档）；查看器的 GIF 播放由
-    // apply(container:…) 里的 TiebaNuke.isGIFContainer 嗅探兜底，不依赖这个标志。
-    isGif: Bool = false,
+    isGif _: Bool = false,
     isLong: Bool,
     width: Double,
     height: Double,
-    canViewOriginal: Bool = false
+    canViewOriginal _: Bool = false
   ) {
     self.url = url
-    self.thumbUrl = (thumbUrl != url) ? thumbUrl : nil
-    // 与原图档同 URL（GIF/原档模式、src==originSrc 的帖）：视为没有独立原图档，
-    // 否则菜单会多出一个点了什么都不换的「查看原图」。
-    self.originUrl = (originUrl != url) ? originUrl : nil
-    self.animatedUrl = (animatedUrl != url) ? animatedUrl : nil
-    self.isGif = isGif
+    self.originUrl = originUrl
+    self.animatedUrl = animatedUrl
     self.isLong = isLong
-    self.canViewOriginal = canViewOriginal
     self.width = CGFloat(width)
     self.height = CGFloat(height)
   }
 
-  /// 切到原图档（长按「查看原图」用）：显示 URL 换成原图、thumbUrl 保留旧档垫图、
-  /// canViewOriginal 置 false（该页已在显示原图，菜单项随之消失）。
-  func showingOriginal() -> TiebaPhotoItem {
-    guard let originUrl else { return self }
-    return TiebaPhotoItem(
-      url: originUrl,
-      thumbUrl: thumbUrl ?? url,
-      originUrl: originUrl,
-      animatedUrl: animatedUrl,
-      isGif: isGif,
-      isLong: isLong,
-      width: width,
-      height: height,
-      canViewOriginal: false
-    )
-  }
-
-  /// 帖子行图片 → 查看器项（档位选择与行内图片展示同源：GIF / 原档模式取原图，
-  /// 其余取显示档、空则回落原图；url 非法 → nil 丢弃）。
   init?(image: TiebaThreadImage, preferences: TiebaPostPreferences) {
-    let origin = image.originSrc.isEmpty ? image.src : image.originSrc
-    // [修复] 模型 TiebaThreadImage 已无 isGif 字段（服务端对 GIF 也没有任何元数据标记，见 TiebaNuke「GIF 三档」），
-    // 所以构造期无法预判；这里只按「原档模式」选档，真正的 GIF 判定改在拿到响应字节时嗅探（见 apply）。
-    let raw = preferences.dataSaverMode == "origin"
-      ? origin
-      : (image.src.isEmpty ? origin : image.src)
-    guard let url = TiebaPhotoItem.normalizedURL(raw) else { return nil }
-    let thumbRaw = preferences.displayURL(for: image)?
-      .absoluteString ?? raw
+    guard let url = Self.normalizedURL(image.originSrc) ?? Self.normalizedURL(image.src)
+      ?? Self.normalizedURL(image.bigSrc) ?? preferences.displayURL(for: image) else { return nil }
     self.init(
-      url: url,
-      thumbUrl: TiebaPhotoItem.normalizedURL(thumbRaw),
-      originUrl: TiebaPhotoItem.normalizedURL(origin),
-      // [修复] 动图档（big_cdn_src）随 item 一起带下去：查看器对它做 HEAD 探测（25/25 命中），
-      // 播放也拉它；显示档只当垫图（对 GIF 六成是静态 JPEG，见 TiebaNuke 的三档取证）。
-      animatedUrl: TiebaPhotoItem.normalizedURL(image.bigSrc),
-      isGif: false,   // 构造期未知；load 前用 firstGIFURL 判、apply 里再用容器嗅探兜底
-      isLong: image.isTall,
-      width: image.width,
-      height: image.height,
-      canViewOriginal: image.showOriginalBtn
+      url: url, thumbUrl: nil, animatedUrl: Self.normalizedURL(image.bigSrc),
+      isLong: image.isTall, width: image.width, height: image.height
     )
   }
 
@@ -165,108 +111,29 @@ enum TiebaPhotoBrowserError: LocalizedError {
 /// 闭包式 loadData 无 queue 参数，见 Deprecated.swift）。
 /// ⚠️ 依赖：TiebaNative.podspec 必须加 s.dependency 'Nuke/Core'，否则 import 失败。
 enum TiebaPhotoBrowserImageLoader {
-  /// 载入一张图（已解码、可直接上屏）；GIF 返回附带原始字节的 container 供 Gifu 播放。
-  ///
-  /// GIF 分支的两个硬约束（依据 vendored 源码，勿凭记忆改）：
-  /// - **不套 resizeProcessor**：ImageProcessors.Resize 会对解码结果重绘
-  ///   （CoreGraphics），多帧动画只剩第一帧 → 动图变静图。无处理器请求走
-  ///   Nuke 默认解码器，GIF 产物是首帧 UIImage，原始 GIF 字节挂在
-  ///   ImageContainer.data（ImageDecoders+Default.swift:193 + ImageContainer
-  ///   文档「attaches data to GIFs」），播放交给 Gifu（JXGIFObservedImageView）。
-  /// - **isPreview 帧不是终图**：渐进解码的 GIF 会先发一帧静态预览
-  ///   （同文件 :84-87，isPreview: true）。本管线 progressive 关闭，正常到不了，
-  ///   但这里显式拒绝：拿数据任务的原始字节重新解码（data 任务不会返回预览帧）。
-  /// - parameter isGif: 仅查看器会显式传 `item.isGif`；列表缩略图调用方不传（默认 false = 走显示档处理器，
-  ///   正是列表要的「静态压缩档」）。GIF 判定不依赖模型字段：查看器在 apply 里用字节嗅探兜底。
-  static func load(_ request: ImageRequest, isGif: Bool) async throws -> ImageContainer {
-    if isGif {
-      // GIF 必须走**无处理器**请求（见上方约束）：isGif 可能来自 probe（item.isGif 在帖子图
-      // 路径上恒 false），所以这里按 url 重建、丢掉展示档处理器 —— 带 Resize 会把多帧压成首帧。
-      let gifRequest = ImageRequest(url: request.url)
-      let response = try await TiebaNuke.pipeline.imageTask(with: gifRequest).response
-      if !response.isPreview {
-        return response.container
-      }
-      let (data, _) = try await TiebaNuke.pipeline.data(for: gifRequest)
-      guard let image = UIImage(data: data) else {
-        throw TiebaPhotoBrowserError.incompleteGif
-      }
-      return ImageContainer(image: image, type: .gif, data: data)
+  struct Original: Sendable {
+    let url: URL
+    let container: ImageContainer
+  }
+
+  static func original(_ item: TiebaPhotoItem) async throws -> Original {
+    let url = TiebaNuke.secureURL(item.originUrl ?? item.url)
+    // 部分帖子把动画放在独立地址，原图地址只返回静态封面。
+    if let alternate = item.animatedUrl.map(TiebaNuke.secureURL), alternate != url,
+       await TiebaNuke.probeGIF(alternate) == true {
+      try Task.checkCancellation()
+      if let animation = try? await loadOriginal(at: alternate) { return animation }
     }
-    // [修复] 原来这里重新 new 一个「只有位图」的 container：GIF 的原始字节与 .gif 类型
-    // 在这一步被丢掉，apply 里的字节嗅探兜底因此永远不可能命中（HEAD 失败/漏判的路径没救）。
-    // Nuke 的默认处理器桥是 `var container = container; container.image = output`
-    // （Vendor/Nuke/Sources/Nuke/Processing/ImageProcessing.swift:62-69）——处理器只换
-    // .image，data/type 原样保留，所以取 response.container 直接透传
-    //（image(for:) 只回位图，拿不到容器，故走 imageTask）。
+    try Task.checkCancellation()
+    return try await loadOriginal(at: url)
+  }
+
+  private static func loadOriginal(at url: URL) async throws -> Original {
+    // 无 resize 处理器，保留捏合放大所需的原始像素和 GIF 播放所需的帧数据。
+    let request = ImageRequest(url: url)
     let response = try await TiebaNuke.pipeline.imageTask(with: request).response
-    return response.container
-  }
-
-  /// GIF 判定候选链（可靠度排序；去重由 TiebaNuke.firstGIFURL 做）。
-  ///
-  /// 口径（线上取证，见 TiebaNuke「GIF 三档」注）：
-  /// - 有独立动图档（帖页 big_cdn_src / 动态页 src_pic）→ 只探它。动图档对动图 25/25
-  ///   命中，且一次 HEAD 就够（查看器一屏一页，多探一次原图档是给 HEAD 抖动留的兜底）。
-  /// - 没有动图档（服务端没下发，或构造方只给了显示档）→ 显示档 + 原图档：显示档对
-  ///   GIF 只有四成是动图字节（g=0 档），原图档才是 25/25 的那个。
-  static func gifProbeCandidates(_ item: TiebaPhotoItem) -> [URL?] {
-    let display = TiebaNuke.secureURL(item.url)
-    guard let animated = item.animatedUrl else {
-      return [display, item.originUrl.map(TiebaNuke.secureURL)]
-    }
-    let origin = item.originUrl.map(TiebaNuke.secureURL)
-    return [TiebaNuke.secureURL(animated), origin == display ? nil : origin]
-  }
-
-  /// 展示请求（预取与加载必须同形态：同 URL + 同处理器，否则内存缓存键不同）。
-  /// GIF 不套处理器（见 load 的约束）。
-  static func request(_ item: TiebaPhotoItem, pixelSize: CGSize, containerSize: CGSize) -> ImageRequest {
-    let url = TiebaNuke.secureURL(item.url)
-    guard let processor = processor(item, pixelSize: pixelSize, containerSize: containerSize) else {
-      return ImageRequest(url: url)
-    }
-    return ImageRequest(url: url, processors: [processor])
-  }
-
-  /// 缩略图请求（两级加载的"先出"那一级）：方框目标一律 fit（TiebaNuke 的口径：
-  /// 方框目标用 fill 会把长图/横幅解成远超方框的位图）。
-  static func thumbRequest(_ url: URL?, pixelSize: CGSize) -> ImageRequest? {
-    guard let url else { return nil }
-    return ImageRequest(
-      url: TiebaNuke.secureURL(url),
-      processors: [TiebaNuke.fitProcessor(targetPixelSize: Self.target(pixelSize))]
-    )
-  }
-
-  /// 展示档处理器 —— 按**图片自身比例 + 展示框**选目标，不再无脑用整屏框 aspectFill。
-  ///
-  /// [N1] 旧口径（整屏框 aspectFill，见 review-report-round2 N1）在比例不符时多付 5～30 倍位图：
-  /// 12000×3000 全景 → 10200×2556 ≈ 105MB，而"长边铺满"展示只需要 1179×295 ≈ 1.4MB；
-  /// 且 fill 的 scale ≥ 1 时 Nuke 直接返回原图（Graphics.swift:39-40 `guard scale < 1 || upscale`），
-  /// 下采样被整体绕过。
-  ///
-  /// 新口径与 cell 的展示语义 1:1：
-  /// - 普通图：cell 基础布局是"长边铺满"（aspectFit）⇒ 目标 = **fit 进屏框**，与展示 1:1；
-  /// - 长图：cell 进长图阅读模式后按**宽铺满**显示，fit 进屏框会把 1080×20000 解成 138×2556
-  ///   的细带（没法读）⇒ 保持 aspectFill：对竖长图 max(宽比, 高比) 恰好退化成 fit-width
-  ///   （1179×21833），源图宽 ≤ 屏宽时才绕过（此时本来就没有像素可省）。
-  /// 长图判定复用 cell 的同一个函数（TiebaPhotoItem.isLongImage(in:)），不新增第二套阈值。
-  static func processor(
-    _ item: TiebaPhotoItem,
-    pixelSize: CGSize,
-    containerSize: CGSize
-  ) -> (any ImageProcessing)? {
-    guard !item.isGif else { return nil }
-    let target = Self.target(pixelSize)
-    return item.isLongImage(in: containerSize)
-      ? TiebaNuke.resizeProcessor(targetPixelSize: target)
-      : TiebaNuke.fitProcessor(targetPixelSize: target)
-  }
-
-  /// 目标像素尺寸下限 1×1（0 会被 Resize 处理器视为无效）。
-  private static func target(_ pixelSize: CGSize) -> CGSize {
-    CGSize(width: max(1, pixelSize.width), height: max(1, pixelSize.height))
+    guard !response.isPreview else { throw TiebaPhotoBrowserError.invalidImageData }
+    return Original(url: url, container: response.container)
   }
 
   /// 原始字节 async 版（信息流图片动作与查看器共用：同一管线 → Referer/DataCache
@@ -313,16 +180,13 @@ enum TiebaPhotoBrowserImageLoader {
 /// 原为裸字符串在四个类型间流转（复检 Q3-6）：拼错/新增动作是静默无反应；
 /// 类型化后 `perform` 是穷举 switch，新增 case 编译期就能发现漏改。
 /// rawValue 只在 Vendor 边界（JXPhotoBrowser 的 cell 回传字符串）用一次。
-enum TiebaPhotoBrowserAction: String {
-  case save
-  case saveOriginal = "save-original"
-  case viewOriginal = "view-original"
-  case share
-}
+enum TiebaPhotoBrowserAction {
+  case share, save
 
-/// @MainActor：会话从创建到销毁都绑在 UIKit 上（present/转场/动画/delegate
-/// 回调），Swift 6 下不隔离的话，UIView.animate、Nuke 的 @MainActor @Sendable
-/// 回调里捕获 self 都会被判 sending 'self'。入口（present/startSession/onMain）
-/// 负责把调用收在主线程；delegate 用 @preconcurrency 一致性——JXPhotoBrowser
-/// 4.x 是未标注并发（Swift 5 模式编译）的第三方 UI 协议，其回调按框架契约在
-/// 主线程派发，一致性隔离不匹配只降级不改变运行时行为。
+  @MainActor static func menu(perform: @escaping (Self) -> Void) -> UIMenu {
+    UIMenu(children: [
+      UIAction(title: "分享图片", image: UIImage(systemName: "square.and.arrow.up")) { _ in perform(.share) },
+      UIAction(title: "保存到相册", image: UIImage(systemName: "square.and.arrow.down")) { _ in perform(.save) },
+    ])
+  }
+}

@@ -3,7 +3,7 @@
 // 2026-10-05（报告 32 §1.1）：状态不再用「藏列表 + 显示 stateView」两套视图轮流占位，
 //   改成列表里的一个 item（TiebaHomeStateCell 承载），列表始终可见 ⇒ 空/错态下也能下拉刷新。
 //
-// 「关注」tab 根屏（原 src/app/(tabs)/index.tsx）：顶栏（头像/搜索胶囊/一键签到/
+// 「进吧」tab 根屏（原 src/app/(tabs)/index.tsx）：顶栏（头像/搜索胶囊/一键签到/
 // 排序切换）+ 最近访问药丸行 + 关注吧列表（单列/双列、长按取关、下拉刷新）。
 // 数据：TiebaFollowedForums（forumGuide）+ 统一 SQLite 的 visit_history；
 // 签到走 TiebaSignService（原生批量 msign）。
@@ -775,7 +775,7 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
       TiebaNavigator.shared.navigate(.login)
     }
     welcomeView.onExplore = {
-      TiebaNavigator.shared.selectTab(1)
+      TiebaNavigator.shared.selectTab(0)
     }
     collectionView.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(collectionView)
@@ -968,7 +968,7 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
           showState(compactState(
             image: "tray",
             text: "还没有关注的贴吧",
-            secondary: "去动态页发现感兴趣的贴吧",
+            secondary: "去首页发现感兴趣的贴吧",
             buttonID: "retry",
             buttonTitle: "刷新",
             buttonIcon: "arrow.clockwise"

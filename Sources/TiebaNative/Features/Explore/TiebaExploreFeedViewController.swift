@@ -27,6 +27,10 @@ final class TiebaExploreFeedViewController: UIViewController, TiebaTabReselectab
   var onOpenThread: ((_ threadId: String, _ postId: String?, _ forumName: String?, _ forumId: String?) -> Bool)?
   private var needsTopAnchorAfterRefresh = false
   private var topAnchorGeneration = 0
+  var pageScrollView: UIScrollView? {
+    guard isViewLoaded else { return nil }
+    return observedListScrollView ?? list.subviews.compactMap { $0 as? UIScrollView }.first
+  }
   private weak var observedListScrollView: UIScrollView?
 
   /// FeedItem 形状（{type, threadInfo}），index 与列表行一一对应。

@@ -49,19 +49,10 @@ final class TiebaPhotoBrowserActionController {
     pillBottomConstraint?.constant = -(max(safeAreaBottom, 16) + 96 - safeAreaBottom)
   }
 
-  /// 执行动作（穷举 switch：新增动作必须在这里落地，不再有 default 静默吞掉）。
-  /// save-original 用原图档（originUrl），origin 缺失时菜单不展示该项（对齐旧 JS showOriginalBtn）；
-  /// view-original 是视图状态（逐页切档），由调用方先行分流，这里只做兜底。
-  func perform(action: TiebaPhotoBrowserAction, item: TiebaPhotoItem) {
+  func perform(action: TiebaPhotoBrowserAction, url: URL) {
     switch action {
-    case .save:
-      save(url: item.url)
-    case .saveOriginal:
-      save(url: item.originUrl ?? item.url)
-    case .share:
-      share(item: item)
-    case .viewOriginal:
-      break
+    case .save: save(url: url)
+    case .share: share(url: url)
     }
   }
 
@@ -137,7 +128,7 @@ final class TiebaPhotoBrowserActionController {
 
   // MARK: 分享
 
-  private func share(item: TiebaPhotoItem) {
+  private func share(url: URL) {
     guard !isSharing else { return }
     isSharing = true
     retainWhileBusy()
@@ -151,7 +142,7 @@ final class TiebaPhotoBrowserActionController {
     }
     pill.show(text: "正在准备分享…", progress: 0)
     TiebaPhotoBrowserImageLoader.data(
-      item.url,
+      url,
       progress: { [weak self] fraction in
         self?.pill.update(progress: fraction)
       },
@@ -162,7 +153,7 @@ final class TiebaPhotoBrowserActionController {
         self.pill.hide()
         switch result {
         case .success(let data):
-          self.presentShareSheet(data: data, sourceURL: item.url)
+          self.presentShareSheet(data: data, sourceURL: url)
         case .failure(let error):
           self.presentAlert(title: "分享失败", message: Self.readableMessage(error) ?? "图片下载失败，请稍后重试")
         }

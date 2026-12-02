@@ -210,7 +210,7 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
       // 根 tab 的"可重排"由 preferredPlacement 决定（见上），顺序落盘见下方 saveTabOrder。
       // 给系统侧的自定义状态一个稳定标识，别落到"系统默认"上（同一 App 只有一个
       // tab bar controller，但显式声明后系统那侧的持久化范围才是确定的）。
-      tab.customizationIdentifier = "tieba-main-tabs"
+      tab.customizationIdentifier = "tieba-main-tabs-v2"
     } else {
       // 降级：iOS 17 由 viewControllers 驱动界面（顺序 = 路由表声明顺序，17 无
       // 侧边栏编辑，故不存在"顺序落盘/回归"这回事）。
@@ -279,8 +279,8 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
   private static func tabSpec(index: Int) -> (normal: String, selected: String, title: String) {
     let spec: (normal: String, selected: String, title: String)
     switch index {
-    case 0: spec = ("house", "house.fill", "关注")
-    case 1: spec = ("safari", "safari.fill", "动态")
+    case 0: spec = ("house", "house.fill", "首页")
+    case 1: spec = ("safari", "safari.fill", "进吧")
     case 2: spec = ("bell", "bell.fill", "消息")
     default: spec = ("person", "person.fill", "我的")
     }
@@ -289,7 +289,7 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
 
   /// 侧边栏编辑保存下来的 tab 顺序（Tab 标识以逗号相连）。空 = 还没改过，用声明顺序。
   private static func savedTabOrder() -> [String] {
-    let raw = TiebaPreferences.string("tabOrder", default: "")
+    let raw = TiebaPreferences.string("tabOrderV2", default: "")
     guard !raw.isEmpty else { return [] }
     let known = Set(TiebaRouteTable.tabNames)
     // 只认当前仍存在的 tab：版本升级删掉某个 tab 后，旧顺序里的死键不能进列表。
@@ -313,7 +313,7 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
   /// 编辑保存时落盘（UITabBarControllerDelegate 回调里调）。
   static func saveTabOrder(_ identifiers: [String]) {
     guard !identifiers.isEmpty else { return }
-    TiebaPreferences.set("tabOrder", string: identifiers.joined(separator: ","))
+    TiebaPreferences.set("tabOrderV2", string: identifiers.joined(separator: ","))
   }
 
   // MARK: - 指令

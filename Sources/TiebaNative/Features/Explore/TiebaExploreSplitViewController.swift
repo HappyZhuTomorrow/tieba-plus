@@ -49,6 +49,8 @@ final class TiebaExploreSplitViewController: UIViewController, TiebaTabReselecta
     viewIfLoaded.map { $0.bounds.width >= Self.splitMinWidth } ?? false
   }
 
+  var feedScrollView: UIScrollView? { hasDetail ? nil : exploreVC.activeScrollView }
+
   private var hasDetail: Bool { detailVC != nil }
 
   deinit {

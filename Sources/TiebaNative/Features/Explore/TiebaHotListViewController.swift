@@ -4,6 +4,7 @@ import UIKit
 
 final class TiebaHotListViewController: UIViewController, TiebaTabReselectable {
   private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
+  var pageScrollView: UIScrollView? { isViewLoaded ? collectionView : nil }
   private let refreshControl = UIRefreshControl()
   private let stateView = TiebaStateContentView()
   private let pill = TiebaPhotoBrowserPillView()

@@ -98,8 +98,7 @@ public enum TiebaPhotoBrowser {
   ///   - items: 值类型图片项（TiebaPhotoItem；调用方从行模型直构，不经字典编组）。
   ///   - initialIndex: 初始页（越界自动 clamp）
   ///   - transition: 转场起点（源图片视图窗口坐标 + 顶栏上下文标题）
-  ///   - sourceImage: 被点那一格已加载的压缩图（权威转场源）。传了就用它做缩放动画
-  ///     的载体；没传才退回窗口扫描找源图视图。
+  ///   - sourceImage: 兼容已有调用者。放大动画与查看器共用下载完成的原图。
   ///   - sourceFrameProvider: 初始页以外的退出重算（多图行必须传，否则翻页后
   ///     退出退化为 Fade）；返回该页源图当前窗口矩形，拿不到返回 nil。
   ///   - onClose: 查看器完全关闭后的主线程回调（只回调一次），宿主用它恢复打开
@@ -114,7 +113,7 @@ public enum TiebaPhotoBrowser {
     items: [TiebaPhotoItem],
     initialIndex: Int,
     transition: TiebaPhotoTransition,
-    sourceImage: UIImage? = nil,
+    sourceImage _: UIImage? = nil,
     sourceFrameProvider: SourceFrameProvider? = nil,
     onClose: (@MainActor @Sendable () -> Void)? = nil,
     onPresented: (@MainActor @Sendable () -> Void)? = nil
@@ -128,7 +127,7 @@ public enum TiebaPhotoBrowser {
         items: items,
         initialIndex: index,
         transition: transition,
-        sourceImage: sourceImage,
+
         sourceFrameProvider: sourceFrameProvider,
         onClose: onClose,
         onPresented: onPresented
@@ -139,7 +138,7 @@ public enum TiebaPhotoBrowser {
         items: items,
         initialIndex: index,
         transition: transition,
-        sourceImage: sourceImage,
+
         sourceFrameProvider: sourceFrameProvider,
         onClose: onClose,
         onPresented: onPresented
@@ -154,7 +153,6 @@ public enum TiebaPhotoBrowser {
     items: [TiebaPhotoItem],
     initialIndex: Int,
     transition: TiebaPhotoTransition,
-    sourceImage: UIImage?,
     sourceFrameProvider: SourceFrameProvider?,
     onClose: (@MainActor @Sendable () -> Void)?,
     onPresented: (@MainActor @Sendable () -> Void)?
@@ -170,7 +168,7 @@ public enum TiebaPhotoBrowser {
         items: items,
         initialIndex: initialIndex,
         transition: transition,
-        sourceImage: sourceImage,
+
         sourceFrameProvider: sourceFrameProvider,
         onClose: onClose,
         onPresented: onPresented,

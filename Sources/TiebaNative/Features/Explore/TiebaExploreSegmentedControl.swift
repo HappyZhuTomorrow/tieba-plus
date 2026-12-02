@@ -255,7 +255,7 @@ final class TiebaExploreSegmentedControl: UIControl, UIGestureRecognizerDelegate
     button.configuration = config
     button.tag = index
     button.accessibilityLabel = title
-    button.accessibilityHint = "切换动态内容分类"
+    button.accessibilityHint = "切换首页内容分类"
     button.accessibilityTraits = .button
     button.configurationUpdateHandler = { button in
       let apply = {

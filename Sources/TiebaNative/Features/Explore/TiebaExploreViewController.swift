@@ -12,13 +12,21 @@ final class TiebaExploreViewController: UIViewController, TiebaTabReselectable, 
   private var splitModeVisible = false
   private var splitModeEnabled = true
   private var splitModeCompact = false
-  private let container = UIView()
+  private let pager = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal)
+  private var isPaging = false
+  private var pendingIndex: Int?
   private let personalized = TiebaExploreFeedViewController(segment: .personalized)
   private let concern = TiebaExploreFeedViewController(segment: .concern)
   private let hot = TiebaHotListViewController()
   private var segments: [UIViewController] { [personalized, concern, hot] }
+  var activeScrollView: UIScrollView? {
+    switch activeIndex {
+    case 0: return personalized.pageScrollView
+    case 1: return concern.pageScrollView
+    default: return hot.pageScrollView
+    }
+  }
   private var activeIndex = 0
-  private var current: UIViewController?
   private var chromeIsCompact = false
   private var compactHeaderConstraints: [NSLayoutConstraint] = []
   private var accessibilityHeaderConstraints: [NSLayoutConstraint] = []
@@ -32,7 +40,7 @@ final class TiebaExploreViewController: UIViewController, TiebaTabReselectable, 
     super.viewDidLoad()
     view.backgroundColor = TiebaListAppearance.pageBackground
     configureChromeReporting()
-    titleLabel.text = "动态"
+    titleLabel.text = "首页"
     titleLabel.font = TiebaSimpleText.font(size: 28, weight: .semibold)
     titleLabel.adjustsFontForContentSizeCategory = true
     titleLabel.numberOfLines = 1
@@ -47,6 +55,10 @@ final class TiebaExploreViewController: UIViewController, TiebaTabReselectable, 
     headerLeftStack.spacing = 10
     headerLeftStack.addArrangedSubview(titleLabel)
     headerLeftStack.addArrangedSubview(splitModeButton)
+    addChild(pager)
+    pager.dataSource = self
+    pager.delegate = self
+    let container = pager.view!
     for subview in [headerLeftStack, segmented, container] as [UIView] {
       subview.translatesAutoresizingMaskIntoConstraints = false
       view.addSubview(subview)
@@ -83,7 +95,9 @@ final class TiebaExploreViewController: UIViewController, TiebaTabReselectable, 
       controller.concern.contentSizeDidChange()
       controller.hot.contentSizeDidChange()
     }
-    show(0, animated: false)
+    pager.didMove(toParent: self)
+    pager.setViewControllers([personalized], direction: .forward, animated: false)
+    finishPaging()
   }
 
   override func viewDidAppear(_ animated: Bool) {
@@ -190,97 +204,47 @@ final class TiebaExploreViewController: UIViewController, TiebaTabReselectable, 
     let index = segmented.selectedSegmentIndex
     guard index >= 0, index < segments.count else { return }
     TiebaSceneHaptics.fire("segment")
-    show(index, animated: true)
+    goToPage(index)
   }
 
-  /// 单实例挂载：切换只换视图，子 VC 与其滚动位置/数据都常驻。
-  private func show(_ index: Int, animated: Bool) {
-    guard index >= 0, index < segments.count else { return }
-    let next = segments[index]
-    guard next !== current else { return }
-    let old = current
-    let direction: CGFloat = index > activeIndex ? 1 : -1
-    let shouldAnimate = animated
-      && old != nil
-      && UIAccessibility.isReduceMotionEnabled == false
-      && view.window != nil
-
-    // 快速连点：把上一轮仍在退场的子页清干净，保证容器里最多 old + next 两层。
-    for child in children where child !== old {
-      detach(child)
-    }
-    if shouldAnimate == false, let old {
-      detach(old)
-    }
-
-    attach(next)
-    current = next
-    activeIndex = index
-    if shouldAnimate {
-      next.view.alpha = 0
-      next.view.transform = CGAffineTransform(translationX: direction * 14, y: 0)
-        .scaledBy(x: 0.994, y: 0.994)
-    }
-    (next as? TiebaExploreFeedViewController)?.handleBecameVisible()
-    updateChrome(for: index, animated: false)
-    container.layoutIfNeeded()
-
-    guard shouldAnimate, let old else {
-      next.view.alpha = 1
-      next.view.transform = .identity
+  private func goToPage(_ index: Int) {
+    if isPaging {
+      pendingIndex = index
       return
     }
-
-    old.view.isUserInteractionEnabled = false
-    next.view.isUserInteractionEnabled = false
-    UIView.animate(
-      withDuration: TiebaAnimationDuration.overlayAppear,
-      delay: 0,
-      usingSpringWithDamping: Self.pageDampingRatio,
-      initialSpringVelocity: 0.12,
-      options: [.beginFromCurrentState, .allowUserInteraction],
-      animations: {
-        next.view.alpha = 1
-        next.view.transform = .identity
-        old.view.alpha = 0
-        old.view.transform = CGAffineTransform(translationX: -direction * 9, y: 0)
-      },
-      completion: { [weak self] _ in
-        guard let self else { return }
-        if self.current === next {
-          next.view.alpha = 1
-          next.view.transform = .identity
-          next.view.isUserInteractionEnabled = true
-        }
-        if self.current !== old {
-          self.detach(old)
-        }
-      }
-    )
+    guard index != activeIndex else { return }
+    isPaging = true
+    pager.view.isUserInteractionEnabled = false
+    pager.setViewControllers(
+      [segments[index]],
+      direction: index > activeIndex ? .forward : .reverse,
+      animated: view.window != nil && !UIAccessibility.isReduceMotionEnabled
+    ) { [weak self] _ in
+      self?.pager.view.isUserInteractionEnabled = true
+      self?.finishPaging()
+    }
   }
 
-  // MARK: - 子页装配 / chrome
-
-  private func attach(_ child: UIViewController) {
-    addChild(child)
-    child.view.translatesAutoresizingMaskIntoConstraints = false
-    child.view.isUserInteractionEnabled = true
-    container.addSubview(child.view)
-    NSLayoutConstraint.activate([
-      child.view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-      child.view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-      child.view.topAnchor.constraint(equalTo: container.topAnchor),
-      child.view.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-    ])
-    child.didMove(toParent: self)
-  }
-
-  private func detach(_ child: UIViewController) {
-    guard child.parent === self else { return }
-    child.willMove(toParent: nil)
-    child.view.layer.removeAllAnimations()
-    child.view.removeFromSuperview()
-    child.removeFromParent()
+  private func finishPaging() {
+    isPaging = false
+    guard let visible = pager.viewControllers?.first,
+          let index = segments.firstIndex(of: visible) else { return }
+    activeIndex = index
+    (visible as? TiebaExploreFeedViewController)?.handleBecameVisible()
+    updateChrome(for: index, animated: false)
+    pager.view.subviews.compactMap { $0 as? UIScrollView }.first?.scrollsToTop = false
+    if let scroll = activeScrollView {
+      scroll.scrollsToTop = true
+      setContentScrollView(scroll, for: .top)
+      setContentScrollView(scroll, for: .bottom)
+    }
+    if let pendingIndex {
+      self.pendingIndex = nil
+      goToPage(pendingIndex)
+    }
+    if !isPaging {
+      segmented.setSelectedSegmentIndex(index, animated: view.window != nil, notify: false)
+    }
   }
 
   private func configureChromeReporting() {
@@ -291,13 +255,16 @@ final class TiebaExploreViewController: UIViewController, TiebaTabReselectable, 
     concern.onOpenThread = forwardOpenThread
     hot.onOpenThread = forwardOpenThread
     personalized.onChromeScrollChange = { [weak self] offsetY in
-      self?.handleChildScroll(offsetY)
+      guard let self, self.activeIndex == 0 else { return }
+      self.handleChildScroll(offsetY)
     }
     concern.onChromeScrollChange = { [weak self] offsetY in
-      self?.handleChildScroll(offsetY)
+      guard let self, self.activeIndex == 1 else { return }
+      self.handleChildScroll(offsetY)
     }
     hot.onChromeScrollChange = { [weak self] offsetY in
-      self?.handleChildScroll(offsetY)
+      guard let self, self.activeIndex == 2 else { return }
+      self.handleChildScroll(offsetY)
     }
   }
 
@@ -323,8 +290,33 @@ final class TiebaExploreViewController: UIViewController, TiebaTabReselectable, 
     segmented.setChromeCompact(shouldCompact, animated: animated)
   }
 
-  private static var pageDampingRatio: CGFloat {
-    let critical = 2 * sqrt(TiebaMotionSpec.Spring.closeStiffness * TiebaMotionSpec.Spring.closeMass)
-    return TiebaMotionSpec.Spring.closeDamping / critical
+}
+
+extension TiebaExploreViewController: UIPageViewControllerDataSource, UIPageViewControllerDelegate {
+  func pageViewController(
+    _ pageViewController: UIPageViewController, viewControllerBefore viewController: UIViewController
+  ) -> UIViewController? {
+    guard let index = segments.firstIndex(of: viewController), index > 0 else { return nil }
+    return segments[index - 1]
+  }
+
+  func pageViewController(
+    _ pageViewController: UIPageViewController, viewControllerAfter viewController: UIViewController
+  ) -> UIViewController? {
+    guard let index = segments.firstIndex(of: viewController), index + 1 < segments.count else { return nil }
+    return segments[index + 1]
+  }
+
+  func pageViewController(
+    _ pageViewController: UIPageViewController, willTransitionTo pendingViewControllers: [UIViewController]
+  ) {
+    isPaging = true
+  }
+
+  func pageViewController(
+    _ pageViewController: UIPageViewController, didFinishAnimating finished: Bool,
+    previousViewControllers: [UIViewController], transitionCompleted completed: Bool
+  ) {
+    finishPaging()
   }
 }

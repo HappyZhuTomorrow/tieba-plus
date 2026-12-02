@@ -46,7 +46,7 @@ public enum TiebaRouteTable {
   /// tab 根屏（顺序 = 底栏顺序，与 NativeTabs.Trigger 的声明顺序一致）。
   /// 名字由 TiebaRoute.name 提供，不再另抄一份字符串。
   public static let tabRoots: [TiebaRoute] = [
-    .index, .explore, .notifications(initialTab: nil), .profile,
+    .explore, .index, .notifications(initialTab: nil), .profile,
   ]
 
   /// 底栏标识 / 「启动默认页」偏好值：由 tabRoots 派生，两者永不漂移。
@@ -58,8 +58,8 @@ public enum TiebaRouteTable {
   /// 而不是继续往这个数组里 append。
   nonisolated(unsafe) public static let entries: [TiebaRouteEntry] = [
     // ── tab 根屏 ──（标题由各屏自绘，chrome = .hidden）
-    entry("index", title: "", chrome: .hidden, tabIndex: 0),
-    entry("explore", title: "", chrome: .hidden, tabIndex: 1),
+    entry("index", title: "", chrome: .hidden, tabIndex: 1),
+    entry("explore", title: "", chrome: .hidden, tabIndex: 0),
     entry("notifications", title: "", chrome: .hidden, tabIndex: 2),
     entry("profile", title: "", chrome: .hidden, tabIndex: 3),
 
@@ -147,8 +147,8 @@ public enum TiebaRouteTable {
         query[String(k)] = v.removingPercentEncoding ?? v
       }
     }
-    // 根路径 = 关注页（tab 0），不是"未命中"。
-    if path.isEmpty || path == "/" { return .index }
+    // 根路径 = 首页（tab 0），不是"未命中"。
+    if path.isEmpty || path == "/" { return .explore }
     for candidate in [path, path + "/index"] {
       if let hit = match(path: candidate, query: query) { return hit }
     }

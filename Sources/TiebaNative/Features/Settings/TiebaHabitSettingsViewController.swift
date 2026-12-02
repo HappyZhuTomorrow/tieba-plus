@@ -7,7 +7,7 @@ import UIKit
 
 final class TiebaHabitSettingsViewController: TiebaFormPageController {
   private static let startTabs: [(value: String, label: String)] = [
-    ("index", "关注"), ("explore", "动态"), ("notifications", "消息"), ("profile", "我的"),
+    ("explore", "首页"), ("index", "进吧"), ("notifications", "消息"), ("profile", "我的"),
   ]
   private static let sortTypes: [(value: String, label: String)] = [
     ("0", "按回复时间"), ("1", "按发贴时间"),
@@ -86,7 +86,7 @@ final class TiebaHabitSettingsViewController: TiebaFormPageController {
     form.setValue(
       id: "startTab",
       value: TiebaPreferences.string(
-        "startTab", allowed: Self.startTabs.map(\.value), default: "index"))
+        "startTab", allowed: Self.startTabs.map(\.value), default: "explore"))
     form.setValue(
       id: "defaultSortType",
       value: TiebaPreferences.string(
@@ -128,7 +128,7 @@ final class TiebaHabitSettingsViewController: TiebaFormPageController {
 
   override func makeSections(dark: Bool) -> [TiebaFormSection] {
     let startTab = TiebaPreferences.string(
-      "startTab", allowed: Self.startTabs.map(\.value), default: "index")
+      "startTab", allowed: Self.startTabs.map(\.value), default: "explore")
     let timestamp = TiebaPreferences.string(
       "timestampStyle", allowed: Self.timestampStyles.map(\.value), default: "relative")
     // 这两个枚举也走白名单（TiebaForumViewController 直接消费，脏值不能直通）。
@@ -141,11 +141,11 @@ final class TiebaHabitSettingsViewController: TiebaFormPageController {
 
     return [
       TiebaFormSection(
-        title: "首页",
+        title: "首页与进吧",
         rows: [
-          toggle("homePageShowHistoryForum", "显示历史吧", "clock.fill", default: true),
+          toggle("homePageShowHistoryForum", "进吧页显示历史吧", "clock.fill", default: true),
           toggle(
-            "forumListSingle", "关注吧列表单列", "list.bullet", default: true,
+            "forumListSingle", "进吧页的关注吧列表单列", "list.bullet", default: true,
             subtitle: "仅影响窄屏（竖屏手机 / 折叠外屏）；iPhone Duo 展开态与 iPad 自动按宽度双列 / 三列显示"),
           TiebaFormRow(
             id: "startTab",
@@ -161,7 +161,7 @@ final class TiebaHabitSettingsViewController: TiebaFormPageController {
         rows: [
           toggle(
             "wideScreenSplitEnabled", "大屏自动双列分栏", "rectangle.split.2x1", default: false,
-            subtitle: "开启后在 iPad / iPhone Duo 展开态点开动态或贴吧帖子自动左右分栏（新版）；关闭则点击后保持单列全屏打开（旧版），也可在动态/贴吧顶栏一键切换"),
+            subtitle: "开启后在 iPad / iPhone Duo 展开态点开首页或贴吧里的帖子自动左右分栏（新版）；关闭则点击后保持单列全屏打开（旧版），也可在首页或贴吧顶栏一键切换"),
           toggle("incognitoMode", "无痕模式", "theatermasks.fill", default: false),
           toggle("useBuiltInBrowser", "使用内置浏览器", "safari.fill", default: true),
           toggle("navBarDoubleTapToTop", "双击顶栏回顶", "arrow.up.circle", default: true),
@@ -226,11 +226,11 @@ final class TiebaHabitSettingsViewController: TiebaFormPageController {
             "filterAdThreads", "过滤广告贴", "cup.and.saucer.fill", default: true,
             subtitle: "直播内容已彻底移除并永久过滤；关闭本开关仅恢复普通广告卡片展示"),
           toggle(
-            "filterDeletedThreads", "过滤已删除的动态帖", "trash.slash.fill", default: true,
-            subtitle: "动态流里原帖或引用的回复已删除、点进去只显示「帖子已被删除」的卡片直接隐藏"),
+            "filterDeletedThreads", "过滤首页已删除的帖子", "trash.slash.fill", default: true,
+            subtitle: "首页信息流里原帖或引用的回复已删除、点进去只显示「帖子已被删除」的卡片直接隐藏"),
           toggle(
             "filterReplyFeedCards", "过滤回复类推荐卡", "text.bubble", default: true,
-            subtitle: "动态流里「回复：…」开头的推荐卡点进去常只剩「帖子已被删除」，默认隐藏；关闭后原样显示"),
+            subtitle: "首页信息流里「回复：…」开头的推荐卡点进去常只剩「帖子已被删除」，默认隐藏；关闭后原样显示"),
           toggle(
             "imageFadeIn", "图片渐显动画", "sparkles", default: true,
             subtitle: "图片加载完成时淡入；关闭后直接就绪上屏，进帖看图更跟手"),
@@ -242,7 +242,7 @@ final class TiebaHabitSettingsViewController: TiebaFormPageController {
             subtitle: "作者区拆成两行：名字一行、发帖时间与吧名一行；标题与头像左对齐，不再缩进"),
           toggle(
             "cardContentFlush", "卡片正文与头像左对齐", "text.alignleft", default: true,
-            subtitle: "动态流、吧页、搜索等所有帖子卡的标题/摘要/图片与头像左边缘对齐，正文不再缩进到名字列"),
+            subtitle: "首页信息流、吧页、搜索等所有帖子卡的标题/摘要/图片与头像左边缘对齐，正文不再缩进到名字列"),
         ]
       ),
       TiebaFormSection(

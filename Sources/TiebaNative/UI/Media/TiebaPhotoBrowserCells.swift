@@ -72,21 +72,14 @@ final class TiebaPhotoBrowserImageCell: JXZoomImageCell {
   private static let longImageMaximumZoom: CGFloat = 12
 
   var onSingleTap: (() -> Void)?
-  var onMenuAction: ((String) -> Void)?
+  var onMenuAction: ((TiebaPhotoBrowserAction) -> Void)?
   var onLoadFailed: (() -> Void)?
   var onDismissInteractionChange: ((Bool) -> Void)?
 
   private let spinner = UIActivityIndicatorView(style: .large)
-  private var thumbTask: Task<Void, Never>?
-  private var fullTask: Task<Void, Never>?
-  private var generation = 0
-  private var retryCount = 0
-  private var fullImageReady = false
-  private var appliedURL: URL?
-  /// 当前页是否有原图档（决定长按菜单是否展示「保存原图」）。
-  private var hasOrigin = false
-  /// 当前页是否可切看原图（服务端 showOriginalBtn 且有独立原图档，且不在展示原图）。
-  private var hasViewOriginal = false
+  private var loadTask: Task<Void, Never>?
+  private var pendingGIF: TiebaPhotoBrowserImageLoader.Original?
+  private(set) var displayedURL: URL?
   private var wantsLongFit = false
   private var longFitApplied = false
   private var isApplyingLongFit = false
@@ -138,12 +131,6 @@ final class TiebaPhotoBrowserImageCell: JXZoomImageCell {
   override func prepareForReuse() {
     super.prepareForReuse()
     cancelLoading()
-    generation += 1
-    appliedURL = nil
-    retryCount = 0
-    fullImageReady = false
-    hasOrigin = false
-    hasViewOriginal = false
     wantsLongFit = false
     longFitApplied = false
     spinner.stopAnimating()
@@ -153,185 +140,73 @@ final class TiebaPhotoBrowserImageCell: JXZoomImageCell {
 
   func configure(
     item: TiebaPhotoItem,
-    index: Int,
-    targetPixelSize: CGSize,
     containerSize: CGSize,
-    seedImage: UIImage? = nil
+    original: TiebaPhotoBrowserImageLoader.Original?,
+    deferGIFPlayback: Bool
   ) {
-    guard appliedURL != item.url else { return }
-    appliedURL = item.url
-    hasOrigin = item.originUrl != nil
-    hasViewOriginal = item.canViewOriginal && item.originUrl != nil
-    generation += 1
-    let generation = self.generation
-    retryCount = 0
-    fullImageReady = false
+    cancelLoading()
+    wantsLongFit = item.isLongImage(in: containerSize)
     longFitApplied = false
-    thumbTask?.cancel()
-    fullTask?.cancel()
-    stopGIFPlayback()
-    // seedImage = 转场起手那张位图（缩放动画结束时屏幕上就是它）。先垫上，
-    // 落地那一帧与动画最后一帧逐像素一致：不会出现"落进黑底、过一会才冒出来"。
-    imageView.image = seedImage
-    // 大图还没到，但接口给了真实宽高：先把几何摆成"它最终会占的矩形"，
-    // 进入转场才能拿到正确终点（否则只能按缩略图长宽比猜，落地再跳一下）。
+    imageView.image = nil
     contentSizeHint = item.width > 0 && item.height > 0
-      ? CGSize(width: item.width, height: item.height)
-      : nil
-    adjustImageViewFrame()
+      ? CGSize(width: item.width, height: item.height) : nil
     scrollView.setZoomScale(scrollView.minimumZoomScale, animated: false)
-    // 旧查看器缩放域 1~5、双击 3x（parts.tsx useZoomGesture maxScale:5 /
-    // doubleTapConfig defaultScale:3）；框架默认上限 3.0，这里对齐旧值。
     scrollView.maximumZoomScale = 5
     doubleTapZoomScale = 3
-    wantsLongFit = item.isLongImage(in: containerSize)
-    spinner.stopAnimating()
-
-    // 展示档已在内存缓存里（二次进入 / 预取命中）：直接把清晰图当首帧。
-    // 这一格就是转场终点，落地时它已经是最终那张位图 —— 放大动画结束时不会再
-    // "缩略图突然换成大图"。缓存未命中才走下面的两级加载。
-    let displayRequest = TiebaPhotoBrowserImageLoader.request(
-      item,
-      pixelSize: targetPixelSize,
-      containerSize: containerSize
-    )
-    if let cached = TiebaNuke.pipeline.cache[displayRequest] {
-      apply(container: cached, isThumb: false, isGif: false, generation: generation)
+    if let original {
+      display(original, deferGIFPlayback: deferGIFPlayback)
+      return
     }
-
-    if let thumbRequest = TiebaPhotoBrowserImageLoader.thumbRequest(item.thumbUrl, pixelSize: targetPixelSize) {
-      thumbTask = Task { [weak self] in
-        guard let container = try? await TiebaPhotoBrowserImageLoader.load(thumbRequest, isGif: false) else {
+    spinner.startAnimating()
+    loadTask = Task { [weak self] in
+      for attempt in 1...3 {
+        do {
+          let original = try await TiebaPhotoBrowserImageLoader.original(item)
+          guard !Task.isCancelled else { return }
+          self?.display(original, deferGIFPlayback: false)
           return
-        }
-        DispatchQueue.main.async {
-          self?.apply(container: container, isThumb: true, isGif: false, generation: generation)
+        } catch {
+          guard !Task.isCancelled else { return }
+          if attempt < 3 {
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+          }
         }
       }
-    } else {
-      spinner.startAnimating()
+      self?.spinner.stopAnimating()
+      self?.onLoadFailed?()
     }
-    loadFull(
-      item: item,
-      targetPixelSize: targetPixelSize,
-      containerSize: containerSize,
-      generation: generation
-    )
   }
 
   func cancelLoading() {
-    thumbTask?.cancel()
-    fullTask?.cancel()
-    thumbTask = nil
-    fullTask = nil
+    loadTask?.cancel()
+    loadTask = nil
+    displayedURL = nil
+    pendingGIF = nil
+    spinner.stopAnimating()
     stopGIFPlayback()
   }
 
-  private func loadFull(
-    item: TiebaPhotoItem,
-    targetPixelSize: CGSize,
-    containerSize: CGSize,
-    generation: Int
-  ) {
-    fullTask = Task { [weak self] in
-      do {
-        // [修复③] GIF 判定必须放在**加载之前**：`item.isGif` 在"由帖子图构造"的路径上恒为 false，
-        // 一旦按 false 走非 GIF 分支，Resize 处理器会把多帧压成首帧、容器里既没有 .gif 类型也没有原始字节，
-        // 事后的 isGIFContainer 兜底必然失败 → 查看器只剩静态首帧（用户实测的回归①）。
-        // probeGIF 是 HEAD 探测（零 body、会话级缓存），对 Nuke 内存缓存命中的第二次进入同样有效。
-        // [修复 2026-10-06] 但**探测目标**原来是 item.url = 显示档（cdn_src 的 g=0 档）：
-        // 线上取证（p/11060036651 全量 29 图 / 25 动图）该档对其中 15 张返回静态 JPEG，
-        // 于是那 15 张点开永远是静图。改成候选链：动图档 big_cdn_src → 原图档（见 gifProbeCandidates）。
-        if let gifURL = await TiebaNuke.firstGIFURL(
-          among: TiebaPhotoBrowserImageLoader.gifProbeCandidates(item)
-        ) {
-          // 动图档通常不是屏幕上那张（列表/转场用的是显示档）：先把显示档当垫图上屏，
-          // 与改动前"先出显示档"的视觉一致，不让 2.5MB 动图下载期间白屏。
-          // 只有**确认显示档不是动图**（g=0 静态首帧，通常几 KB）才垫：同一张 GIF 的
-          // 显示档有四成本身就是 2.5MB 动图字节（线上取证 10/25），那种情况再下一遍
-          // 就是纯浪费流量与等待（HEAD 结论按 URL 会话级缓存，重复进页零成本）。
-          let displayURL = TiebaNuke.secureURL(item.url)
-          if gifURL != displayURL, await TiebaNuke.probeGIF(displayURL) != true {
-            let base = TiebaPhotoBrowserImageLoader.request(
-              item,
-              pixelSize: targetPixelSize,
-              containerSize: containerSize
-            )
-            if let baseContainer = try? await TiebaPhotoBrowserImageLoader.load(base, isGif: false) {
-              DispatchQueue.main.async {
-                self?.apply(container: baseContainer, isThumb: true, isGif: false, generation: generation)
-              }
-            }
-          }
-          // 播放档必须**无处理器**下载：处理器只换首帧位图（多帧仍在原始字节里，见 load 的约束）。
-          let gifContainer = try await TiebaPhotoBrowserImageLoader.load(
-            ImageRequest(url: gifURL),
-            isGif: true
-          )
-          DispatchQueue.main.async {
-            self?.apply(
-              container: gifContainer,
-              isThumb: false,
-              isGif: true,
-              generation: generation,
-              gifIdentity: gifURL.absoluteString
-            )
-          }
-          return
-        }
-        // 展示请求走唯一工厂（与预取同一个）：处理器按 item 比例 + 展示框算 —— 普通图 fit、
-        // 长图 fill（见 N1 修复注释），两边同参数 ⇒ 内存缓存同键，预取才真的省下一次解码。
-        let request = TiebaPhotoBrowserImageLoader.request(
-          item,
-          pixelSize: targetPixelSize,
-          containerSize: containerSize
-        )
-        let container = try await TiebaPhotoBrowserImageLoader.load(request, isGif: false)
-        DispatchQueue.main.async {
-          self?.apply(container: container, isThumb: false, isGif: false, generation: generation)
-        }
-      } catch {
-        DispatchQueue.main.async {
-          self?.handleFullImageFailure(
-            item: item,
-            targetPixelSize: targetPixelSize,
-            containerSize: containerSize,
-            generation: generation
-          )
-        }
-      }
+  private func display(_ original: TiebaPhotoBrowserImageLoader.Original, deferGIFPlayback: Bool) {
+    displayedURL = original.url
+    imageView.image = original.container.image
+    adjustImageViewFrame()
+    applyLongImageFitIfNeeded()
+    spinner.stopAnimating()
+    if TiebaNuke.isGIFContainer(original.container) {
+      pendingGIF = original
+      if !deferGIFPlayback { startPendingGIF() }
     }
   }
 
-  /// 失败自动重试 2 次（旧查看器 useImageLoadRetry：600ms 后退避重试，
-  /// 大图档首次进查看器缓存 miss + 弱网是主要失败面）。
-  private func handleFullImageFailure(
-    item: TiebaPhotoItem,
-    targetPixelSize: CGSize,
-    containerSize: CGSize,
-    generation: Int
-  ) {
-    guard generation == self.generation else { return }
-    retryCount += 1
-    guard retryCount <= 2 else {
-      spinner.stopAnimating()
-      onLoadFailed?()
-      return
-    }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-      guard let self, generation == self.generation else { return }
-      self.loadFull(
-        item: item,
-        targetPixelSize: targetPixelSize,
-        containerSize: containerSize,
-        generation: generation
-      )
+  func startPendingGIF() {
+    guard let original = pendingGIF else { return }
+    pendingGIF = nil
+    if let data = original.container.data {
+      startGIFPlayback(data: data, identity: original.url.absoluteString)
     }
   }
 
-  // MARK: GIF 播放（原生 ImageIO 播放器；图片浏览器已不认识 GIF，播放职责在宿主这里）
-
-  /// 逐帧播放器。每个查看页一个实例：换页/取消时 recycle() **真释放**帧缓存。
   private let gifPlayer = TiebaGIFPlayer()
 
   /// 播放当前页的 GIF。帧尺寸**只降不升**（资源纪律）：目标 = min(展示像素, 源像素)。
@@ -377,58 +252,6 @@ final class TiebaPhotoBrowserImageCell: JXZoomImageCell {
 
   /// - parameter gifIdentity: 动图档的稳定身份（08-08 的共享池键）。同一条 GIF 在
   ///   查看器与列表行里同时出现时共用一份解码帧；缩略图路径传 nil（不播）。
-  private func apply(
-    container: ImageContainer,
-    isThumb: Bool,
-    isGif: Bool,
-    generation: Int,
-    gifIdentity: String? = nil
-  ) {
-    guard generation == self.generation else { return }
-    // 大图已到后缩略图任务迟到：不覆盖（保持清晰）。
-    if isThumb && fullImageReady { return }
-    // 首帧静态底走正常赋值（触发一次 JX 布局，长图 fit 依赖首帧尺寸）；
-    // 随后的动画帧由 TiebaGIFPlayer 逐帧写入 imageView，播放期间由
-    // suppressImageChangeForAnimation 挡住每帧一次的布局重算。
-    //
-    // 垫图 → 大图这一下是**换一张位图**（分辨率、有时连比例都不同）。硬赋值就是
-    // 用户看到的"缩略图放大后突然变成完整大图"：转场刚落地还在看图，半帧之内
-    // 整张内容被替换。改成 0.22s 交叉淡入，替换发生在两帧之间而不是一帧之内。
-    // 不套动画的四种情形：垫图本身 / 之前是空的（没什么可淡）/ 同一实例 /
-    // Reduce Motion / 动图（紧接着就由播放器逐帧写图，淡入没有意义且会和帧写抢图）。
-    let isAnimated = isGif || TiebaNuke.isGIFContainer(container)
-    if isThumb || isAnimated || imageView.image == nil || imageView.image === container.image
-      || UIAccessibility.isReduceMotionEnabled {
-      imageView.image = container.image
-    } else {
-      UIView.transition(
-        with: imageView,
-        duration: 0.22,
-        options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState]
-      ) {
-        self.imageView.image = container.image
-      }
-    }
-    if isThumb { return }
-    fullImageReady = true
-    spinner.stopAnimating()
-    // [修复] 不再只看 isGif 标志：字节嗅探才是权威判定（服务端对 GIF 无元数据标记）。
-    if isAnimated, let data = container.data {
-      startGIFPlayback(data: data, identity: gifIdentity)
-    }
-    // 大图落位后再套长图阅读模式（需要真实像素比例算 fit-width）。
-    setNeedsLayout()
-    applyLongImageFitIfNeeded()
-  }
-
-  // MARK: 长图阅读模式
-
-  /// 长图 = 进入即 fit-width（旧 LongImageView：宽=屏宽、单指上下读完）。
-  /// 框架 cell 的基础布局是长边铺满（aspectFit），长图会缩成一条；这里在
-  /// 大图落位后把 scrollView 程序化放大到 fit-width（只用公开 API：提高
-  /// maximumZoomScale + setZoomScale，未改框架）。副作用：zoomScale >
-  /// minimum 后框架的关闭手势守卫判定为"已缩放" → 长图页下拉/上滑都不退出，
-  /// 用关闭按钮退出；旧查看器长图页也只在贴顶/贴底才移交退出（见文件头缺口 4）。
   private func applyLongImageFitIfNeeded() {
     guard wantsLongFit, !longFitApplied, !isApplyingLongFit,
           let image = imageView.image, image.size.width > 1, image.size.height > 1,
@@ -492,22 +315,7 @@ extension TiebaPhotoBrowserImageCell: UIContextMenuInteractionDelegate {
     UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
       // 原图档缺失时不展示「保存原图」；「查看原图」还要服务端 showOriginalBtn
       // 且该页当前没在展示原图（已在展示时切档会把该项摘掉，对齐旧 JS）。
-      let showsOrigin = self?.hasOrigin ?? false
-      let showsViewOriginal = self?.hasViewOriginal ?? false
-      let children = TiebaPhotoBrowserSession.menuActions
-        .filter { spec in
-          switch spec.action {
-          case .saveOriginal: return showsOrigin
-          case .viewOriginal: return showsViewOriginal
-          case .save, .share: return true
-          }
-        }
-        .map { spec in
-          UIAction(title: spec.title, image: UIImage(systemName: spec.icon)) { [weak self] _ in
-            self?.onMenuAction?(spec.action.rawValue)
-          }
-        }
-      return UIMenu(children: children)
+      TiebaPhotoBrowserAction.menu { [weak self] action in self?.onMenuAction?(action) }
     }
   }
 

@@ -272,11 +272,6 @@ final class TiebaKindListPostCell: UICollectionViewCell {
     rowView.apply(pageKey: pageKey, index: index)
   }
 
-  /// 只刷新工具栏（翻页页码变化；行下标不变、正文不重排）。
-  func refreshToolbar() {
-    rowView.refreshToolbar()
-  }
-
   func applyPalette(_ palette: TiebaSimpleRowPalette) {
     rowView.applyPalette(palette.base)
   }

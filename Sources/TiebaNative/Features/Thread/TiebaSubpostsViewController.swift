@@ -299,12 +299,16 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
       box.identities = identities
     } land: { [weak self] key in
       guard let self else { return }
+      let hadChildren = self.rowPosts.count > 1
       self.rowPosts = box.posts
       TiebaPostRowMetrics.shared.prepare(pageKey: key, models: box.models)
       TiebaKindRowPages.shared.publish(
         pageKey: key, kinds: Array(repeating: .post, count: box.models.count)
       )
       self.list.setPage(pageKey: key, identities: box.identities)
+      if hadChildren != (box.posts.count > 1), box.models.first?.isMain == true {
+        self.list.refreshPostRow(index: 0)
+      }
       if box.models.isEmpty {
         self.showState(.empty)
       } else {

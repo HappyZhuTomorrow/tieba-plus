@@ -50,13 +50,14 @@ enum TiebaAccessibleColors {
 final class TiebaPostRowView: UIView {
   var onEvent: ((TiebaPostRowEvent) -> Void)?
 
-  /// 上一次真正贴上去的模型（身份比较）：同一个实例重复 apply 直接返回（见 apply(model:)）。
+  /// 同一个模型再次配置时复用正文排版。
   private weak var appliedModel: TiebaPostRowModel?
 
   /// 上一次贴进正文 TextNode 的 attributed（身份比较，见 loadEmoticonsIfNeeded）。
   private var assignedText: NSAttributedString?
 
   private let cardView = UIView()
+  private let contextDivider = UIView()
   private var avatarView: TiebaForumAvatarView?
   private let titleLabel = UILabel()
   private let nameLabel = UILabel()
@@ -153,13 +154,22 @@ final class TiebaPostRowView: UIView {
     }
     isHidden = false
     apply(model: model)
+    if let frame = model.plan.contextDividerFrame {
+      contextDivider.frame = frame
+      contextDivider.isHidden = TiebaPostRowMetrics.shared.rowCount(pageKey: pageKey) <= 1
+    } else {
+      contextDivider.isHidden = true
+    }
   }
 
   func apply(model: TiebaPostRowModel) {
     // 同一个模型实例重复 apply（点赞/页脚变化引起的可见行重配）不必重贴：正文重新贴一次
     // 就是一次完整排版（TextNode 的 CoreText 排版），是这行最贵的一笔；主题色变
     // 走 applyPalette 另一条路。换行/换模型/reuse 都会让 token 失配。
-    if appliedModel === model { return }
+    if appliedModel === model {
+      if model.toolbar != nil { layoutToolbar(model: model, plan: model.plan) }
+      return
+    }
     let previousIsAgree = observedIsAgree
     let previousLikeText = observedLikeText
     appliedModel = model
@@ -507,6 +517,10 @@ final class TiebaPostRowView: UIView {
 
   private func buildSubviews() {
     addSubview(cardView)
+    contextDivider.backgroundColor = .separator
+    contextDivider.isUserInteractionEnabled = false
+    contextDivider.isHidden = true
+    addSubview(contextDivider)
     // 主贴卡标题（卡顶第一块，见 TiebaPostRowPlan 的标题块）：行高/行数/截断都在
     // 段落样式里（makeAttributed），这里只管行数与颜色（颜色现取色板，与占位卡同款）。
     titleLabel.numberOfLines = TiebaPostRowLayout.titleLineLimit
@@ -1105,13 +1119,6 @@ final class TiebaPostRowView: UIView {
     if let lzFrame = plan.toolbarSeeLzFrame { seeLzButton.frame = lzFrame }
     if let sortFrame = plan.toolbarSortFrame { sortButton.frame = sortFrame }
     updateToolbarPills(animateSelection: true)
-  }
-
-  /// 只重贴工具栏（翻页页码变化）：正文/图片/行高都没变，走这条就不用重排一次
-  /// CoreText、也不用重新测量（TiebaThreadViewController.rebuild 调用）。
-  func refreshToolbar() {
-    guard let model else { return }
-    layoutToolbar(model: model, plan: model.plan)
   }
 
   private func updateToolbarPills(

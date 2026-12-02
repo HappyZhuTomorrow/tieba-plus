@@ -263,11 +263,14 @@ public final class TiebaKindListContentView: UIView {
   /// 先把 lastReconfiguredWidth 标成新宽，导致测量完成后 setPage 跳过重配、旧宽卡片卡死）。
   private var lastLandedWidth: CGFloat = 0
 
-  /// 只刷新某一行的工具栏（翻页时页码变了、行高没变）：走可见 cell，不重测也不重配整行；
-  /// 不可见的行下次配置时会从已就地更新的模型里拿到新页码。
   public func refreshToolbar(index: Int) {
+    refreshPostRow(index: index)
+  }
+
+  /// 主贴工具栏或层主分隔线变化时，给仍在屏幕上的行重贴当前页的数据。
+  func refreshPostRow(index: Int) {
     for case let cell as TiebaKindListPostCell in collectionView.visibleCells where cell.rowIndex == index {
-      cell.refreshToolbar()
+      cell.apply(pageKey: pageKey, index: index)
     }
   }
 

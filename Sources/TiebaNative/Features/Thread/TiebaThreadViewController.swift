@@ -31,6 +31,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
   /// 回复排序（三档：热门/正序/倒序）。默认热门——服务端三档里热门是"按热度看帖"
   /// 最常用的入口，正/倒序是浏览顺序。
   private var sort: TiebaThreadSort = .hot
+  private var loadedFilter: (seeLz: Bool, sort: TiebaThreadSort)?
   private var isCollected: Bool
 
   private let floatingBar = TiebaThreadFloatingBar()
@@ -76,7 +77,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
     self.threadId = threadId
     // 快照只在首帧消费一次（一次性交付）：未命中/深链进来都返回 nil。
     self.knownSnapshot = TiebaThreadSnapshots.consume(id: threadId)
-    self.postId = postId
+    self.postId = postId.flatMap { $0.isEmpty ? nil : $0 }
     self.fromFavorites = fromFavorites
     let collectSeeLz = TiebaPreferenceSnapshot.bool("collectSeeLz", default: true)
     let collectDescSort = TiebaPreferenceSnapshot.bool("collectDescSort", default: false)
@@ -233,7 +234,6 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
         let targetPostId = self.isUserRefresh ? nil : self.postId
         let page = try await TiebaThreadAPI.page(
           threadId: self.threadId,
-          page: 1,
           postId: targetPostId,
           seeLz: self.seeLz,
           sort: self.sort,
@@ -278,6 +278,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
     loadGeneration += 1
     let generation = loadGeneration
     isLoading = true
+    refreshSelectedFilter()
     // 换档要等一次服务端往返（~1.3s）：期间挂个 spinner 药丸，否则点完界面毫无反应
     //（用户实证"没有加载动画"）。
     pill.show(text: "正在加载", progress: nil)
@@ -290,7 +291,6 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
       do {
         let page = try await TiebaThreadAPI.page(
           threadId: self.threadId,
-          page: 1,
           postId: nil,
           seeLz: self.seeLz,
           sort: self.sort,
@@ -301,6 +301,11 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
         if generation == self.loadGeneration { self.pill.hide() }
       } catch {
         guard generation == self.loadGeneration else { return }
+        if let loadedFilter = self.loadedFilter {
+          self.seeLz = loadedFilter.seeLz
+          self.sort = loadedFilter.sort
+          self.refreshSelectedFilter()
+        }
         self.pill.showResult(success: false, text: "加载失败")
       }
     }
@@ -308,6 +313,8 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
 
   override func loadMore() {
     guard hasMore, !isLoading, !isLoadingMore, currentPage > 0 else { return }
+    let nextPage = currentPage + (sort == .desc ? -1 : 1)
+    guard nextPage >= 1 else { return }
     isLoadingMore = true
     list.footerState = .loading
     let generation = loadGeneration
@@ -322,7 +329,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
       do {
         let page = try await TiebaThreadAPI.page(
           threadId: self.threadId,
-          page: self.currentPage + 1,
+          page: nextPage,
           postId: nil,
           seeLz: self.seeLz,
           sort: self.sort,
@@ -383,8 +390,8 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
       thread = page.thread ?? thread
       // 楼主楼恒按 floor == 1 定位；倒序/只看楼主时服务端可能整页都不回吐楼主楼，
       // 那就保留上一份钉住的主贴（换掉 = 主贴卡整块消失，用户实证"切排序主贴没了"）。
-      if !keepMain,
-        let op = page.posts.first(where: { $0.floor == 1 }) ?? (postId == nil ? page.posts.first : nil)
+      if !keepMain || mainPost == nil,
+        let op = page.firstFloor ?? (sort != .desc && page.current == 1 && postId == nil ? page.posts.first : nil)
       {
         mainPost = op
       }
@@ -404,16 +411,14 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
     currentPage = page.current
     totalPages = page.total
     hasMore = page.hasMore
-    if posts.isEmpty, page.hasMore {
-      hasMore = true
-    }
+    loadedFilter = (seeLz, sort)
     // 主贴是钉住的：没有回复时不能走整页空态（那会把主贴卡一起藏起来——用户
     // 实证"点只看楼主后整页变暂无回复、连主贴都没了"），只在页脚说明。
     if posts.isEmpty, mainPost == nil {
       showState(.empty)
     } else {
       showList()
-      list.footerState = posts.isEmpty ? .empty : (hasMore ? .more : .none)
+      list.footerState = hasMore ? .more : (posts.isEmpty ? .empty : .none)
       let repliesJustAppeared = hadNoReplies && !posts.isEmpty
       publish(fresh: (replacing && !keepMain) || trimmed || repliesJustAppeared)
     }
@@ -573,16 +578,13 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
       self.lastPublishedFingerprints = snapshot.fingerprints
       self.lastPublishedWidth = self.driver.publishedWidth
       self.lastPublishedToolbar = toolbarFingerprint
-      // 复用主贴行时把新页码就地写回模型：主贴行沿用同一实例，行视图的 apply 会按身份
-      // 提前返回，页码只能走「就地更新 + 只刷工具栏」；写回放在 MainActor 上，
-      // 避免后台测量线程去动行视图已经持有的模型。
-      if let main = snapshot.models.first(where: { $0.isMain }) { main.updateToolbar(toolbar) }
+      // 测量期间用户可能再次切换排序，落地时取当前页码和筛选状态。
+      if let main = snapshot.models.first(where: { $0.isMain }) { main.updateToolbar(self.toolbarModel()) }
       TiebaPostRowMetrics.shared.prepare(pageKey: key, models: snapshot.models)
       TiebaKindRowPages.shared.publish(
         pageKey: key, kinds: Array(repeating: .post, count: snapshot.models.count))
       self.list.setPage(pageKey: key, identities: snapshot.identities)
-      // 主贴行（下标 0）的模型实例没换，重配时 apply 直接返回 —— 页码必须显式只刷工具栏，
-      // 否则翻页后工具栏还停在上一个页码。
+      // 主贴内容身份不随筛选或页码变化，diffable 可能保留原 cell。
       self.list.refreshToolbar(index: 0)
       self.refreshMediaVisibility()
     }
@@ -607,6 +609,13 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
       seeLz: seeLz,
       sort: sort
     )
+  }
+
+  private func refreshSelectedFilter() {
+    guard let main = TiebaPostRowMetrics.shared.row(pageKey: pageKey, index: 0),
+          main.toolbar != nil else { return }
+    main.updateToolbar(toolbarModel())
+    list.refreshToolbar(index: 0)
   }
 
   // MARK: - 列表事件
@@ -880,6 +889,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
     else { return }
     rowPosts[index] = updated
     let key = pageKey
+    let toolbar = current.toolbar
     Task { @MainActor in
       let model = await Task.detached(priority: .userInitiated) {
         // 显式保留 heroThreadId / sourceTitle / 工具栏：点赞后返回仍要命中原来的
@@ -891,7 +901,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
           isMain: current.isMain,
           canDelete: current.canDelete,
           threadAuthorId: current.threadAuthorId,
-          toolbar: current.toolbar,
+          toolbar: toolbar,
           preferences: current.preferences,
           blockFilter: current.blockFilter,
           palette: current.palette,
@@ -902,7 +912,9 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
           poll: current.poll
         )
       }.value
-      guard self.pageKey == key else { return }
+      guard self.pageKey == key, self.rowPosts.indices.contains(index),
+            self.rowPosts[index].id == postId else { return }
+      if model.isMain { model.updateToolbar(self.toolbarModel()) }
       TiebaPostRowMetrics.shared.replace(pageKey: key, index: index, model: model)
       self.list.setPage(
         pageKey: key,

@@ -46,6 +46,7 @@ struct TiebaPostRowPlan {
   var role: Role = .hero
   var rowHeight: CGFloat = 0
   var cardFrame: CGRect = .zero
+  var contextDividerFrame: CGRect?
   var titleFrame: CGRect?
   /// 标题实际行盒（AX 下不能只用固定 titleLineHeight；字体行高更大）。
   var titleLineHeight: CGFloat = 0
@@ -797,7 +798,11 @@ struct TiebaPostRowPlan {
     } else {
       bottom
     }
-    // 回复/楼中楼不画 conversation rail、section rule 或行底发丝线。
-    // 层级由头像列、楼主/楼层、正文和楼中楼预览框承担，不制造任何跨行连线。
+    if isContext {
+      contextDividerFrame = CGRect(
+        x: replyInset, y: floor(cardFrame.maxY) - inputs.hairline,
+        width: max(width - 2 * replyInset, 0), height: inputs.hairline
+      )
+    }
   }
 }

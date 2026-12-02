@@ -164,6 +164,10 @@ struct TiebaThreadPage: Sendable {
   var current = 1
   var total = 0
   var hasMore = false
+
+  var firstFloor: TiebaThreadPost? {
+    posts.first { $0.floor == 1 } ?? posts.first { $0.id == thread?.firstPostId }
+  }
 }
 
 /// 楼中楼一页：floorPost = 目标楼层本体（nil = 服务端未下发）。
@@ -178,6 +182,50 @@ struct TiebaThreadFloorPage: Sendable {
 // MARK: - 数据访问
 
 enum TiebaThreadAPI {
+  private static let postsPerPage = 15
+
+  /// page 为 nil 时从当前排序的起点打开；指定页码和 pid 始终按实际楼层定位。
+  static func page(
+    threadId: String,
+    page: Int? = nil,
+    postId: String?,
+    seeLz: Bool,
+    sort: TiebaThreadSort,
+    preferCache: Bool = true,
+    onRevalidated: (@MainActor @Sendable (TiebaThreadPage) -> Void)? = nil
+  ) async throws -> TiebaThreadPage {
+    guard sort == .desc else {
+      return try await fetchPage(
+        threadId: threadId, page: page ?? 1, postId: postId, seeLz: seeLz,
+        sort: sort, preferCache: preferCache, onRevalidated: onRevalidated
+      )
+    }
+
+    // pb/page 的页号按正序楼层划分。用同一套正序分页取数，倒序从末页往前读。
+    // 重新进帖/切只看楼主时先取该筛选的最新总页数，不沿用热门档或旧缓存的末页。
+    let opensAtEnd = page == nil && postId == nil
+    let first = try await fetchPage(
+      threadId: threadId, page: page ?? 1, postId: postId, seeLz: seeLz,
+      sort: .asc, preferCache: preferCache && !opensAtEnd
+    )
+    var result = first
+    if opensAtEnd, first.total > first.current {
+      result = try await fetchPage(
+        threadId: threadId, page: first.total, postId: nil, seeLz: seeLz,
+        sort: .asc, preferCache: false
+      )
+      if result.thread == nil { result.thread = first.thread }
+    }
+    let main = first.firstFloor ?? result.firstFloor
+    result.posts.reverse()
+    if let main {
+      result.posts.removeAll { $0.id == main.id }
+      result.posts.insert(main, at: 0)
+    }
+    result.hasMore = result.current > 1
+    return result
+  }
+
   /// 帖子页：优先读持久缓存（SWR），成功写原始 protobuf Data，失败回退最近缓存。
   /// 缓存键含当前账号、thread/page/postId/seeLz/sort，切号或换排序不会串数据。
   ///
@@ -185,7 +233,7 @@ enum TiebaThreadAPI {
   /// 「本进程同一 scope 只 seed 一次」的闸门，导致退出再进（同一 threadId ⇒ 同一
   /// scope）第二次直接短路走网络，用户看到的就是「再进一次反而不能秒开」。
   /// 只有用户主动下拉刷新才传 false（他要的就是最新内容，不能被缓存挡住）。
-  static func page(
+  private static func fetchPage(
     threadId: String,
     page: Int,
     postId: String?,
@@ -389,7 +437,7 @@ enum TiebaThreadAPI {
       request.r = Int32(sort.rawValue)
       request.lz = seeLz ? 1 : 0
       // 与 JS encodePbPageRequest 的非零常量逐项一致（其余保持 proto 默认 0）。
-      request.rn = 15
+      request.rn = Int32(postsPerPage)
       request.withFloor = 1
       request.floorRn = 4
       request.floorSortType = 1
@@ -480,10 +528,13 @@ enum TiebaThreadAPI {
 
 
     var posts = data.postList.map { post($0, threadId: threadId, users: users) }
-    // firstFloorPost 恒并入头部（倒序时楼主楼可能只在这里下发）；按 id 去重。
+    // 有些排序省略楼号；firstFloorPost 仍能按 id 标出真正的主贴。
     if data.hasFirstFloorPost, data.firstFloorPost.id != 0 || !data.firstFloorPost.content.isEmpty {
-      let first = post(data.firstFloorPost, threadId: threadId, users: users)
-      if !posts.contains(where: { $0.id == first.id }) {
+      var first = post(data.firstFloorPost, threadId: threadId, users: users)
+      if let index = posts.firstIndex(where: { $0.id == first.id }) {
+        posts[index].floor = 1
+      } else {
+        first.floor = 1
         posts.insert(first, at: 0)
       }
     }
@@ -505,7 +556,10 @@ enum TiebaThreadAPI {
     }
 
     let current = data.page.currentPage > 0 ? Int(data.page.currentPage) : page
-    let total = data.page.totalPage > 0 ? Int(data.page.totalPage) : Int(data.page.totalCount)
+    let pageSize = data.page.pageSize > 0 ? Int(data.page.pageSize) : postsPerPage
+    let pageCount = data.page.totalPage > 0 ? data.page.totalPage : data.page.newTotalPage
+    let total = pageCount > 0 ? Int(pageCount)
+      : (Int(data.page.totalCount) + pageSize - 1) / pageSize
     result.current = current
     result.total = total
     result.hasMore = total > 0 ? current < total : data.page.hasMore_p == 1

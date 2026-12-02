@@ -81,6 +81,7 @@ public final class TiebaMainTabBarController: UITabBarController {
 
   /// 底栏选中的去重（viewController 版与 UITab 版回调可能各来一发，同一 index 50ms 内只处理一次）。见 Q7-6。
   private var lastTabSelectionIndex = -1
+  private(set) var tabBeforeSearch = 0
   private var lastTabSelectionAt: TimeInterval = 0
   /// 双击判定状态（仅对 doubleTapTabs 生效：覆盖「在当前 tab 双击」和「从其他 tab 快速双击」两种路径）。
   private var lastDoubleTapIndex = -1
@@ -252,7 +253,12 @@ extension TiebaMainTabBarController: UITabBarControllerDelegate {
   /// 否则"消息"会被当成别的 tab。
   @available(iOS 18.0, *)
   private func index(of tab: UITab) -> Int {
-    TiebaRouteTable.tabNames.firstIndex(of: tab.identifier) ?? -1
+    TiebaRouteTable.tabNames.firstIndex(of: routeIdentifier(for: tab)) ?? -1
+  }
+
+  @available(iOS 18.0, *)
+  private func routeIdentifier(for tab: UITab) -> String {
+    tab is UISearchTab ? TiebaRoute.dockSearch.name : tab.identifier
   }
 
   /// 回调给的是 tab 承载的 VC——本仓每个 tab 挂一条自己的导航栈，
@@ -279,7 +285,7 @@ extension TiebaMainTabBarController: UITabBarControllerDelegate {
     if #available(iOS 18.0, *) {
       return flatten(tabs).first {
         ($0.viewController as? UIViewController) === viewController
-      }?.identifier
+      }.map { routeIdentifier(for: $0) }
     }
     return viewControllers?.first { $0 === viewController }?
       .tabBarItem.accessibilityIdentifier
@@ -302,6 +308,9 @@ extension TiebaMainTabBarController: UITabBarControllerDelegate {
     lastTabSelectionIndex = index
     lastTabSelectionAt = now
     let selected = indexOfSelected
+    if index == TiebaTabIndex.search, selected >= 0, selected != index {
+      tabBeforeSearch = selected
+    }
     if index == selected {
       if doubleTapTabs.contains(index) {
         if index == lastDoubleTapIndex, now - lastDoubleTapAt < 0.38 {
@@ -372,7 +381,7 @@ extension TiebaMainTabBarController: UITabBarControllerDelegate {
     guard routeIndex >= 0, routeIndex < TiebaRouteTable.tabNames.count else { return }
     let name = TiebaRouteTable.tabNames[routeIndex]
     if #available(iOS 18.0, *) {
-      if let tab = tabs.first(where: { $0.identifier == name }) { selectedTab = tab }
+      if let tab = tabs.first(where: { routeIdentifier(for: $0) == name }) { selectedTab = tab }
     } else {
       let position = viewControllers?.firstIndex {
         $0.tabBarItem.accessibilityIdentifier == name

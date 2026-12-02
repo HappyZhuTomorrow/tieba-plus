@@ -20,9 +20,9 @@ expand_template(
     name = "info_plist",
     out = "Info.bazel.plist",
     substitutions = {
-        "$(CURRENT_PROJECT_VERSION)": "21",
+        "$(CURRENT_PROJECT_VERSION)": "22",
         "$(EXECUTABLE_NAME)": "TiebaLiveActivity",
-        "$(MARKETING_VERSION)": "2.2.0.7",
+        "$(MARKETING_VERSION)": "2.2.0.8",
     },
     template = "Info.plist",
 )

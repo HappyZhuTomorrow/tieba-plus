@@ -46,7 +46,7 @@ public enum TiebaRouteTable {
   /// tab 根屏（顺序 = 底栏顺序，与 NativeTabs.Trigger 的声明顺序一致）。
   /// 名字由 TiebaRoute.name 提供，不再另抄一份字符串。
   public static let tabRoots: [TiebaRoute] = [
-    .explore, .index, .notifications(initialTab: nil), .profile,
+    .explore, .index, .notifications(initialTab: nil), .profile, .dockSearch,
   ]
 
   /// 底栏标识 / 「启动默认页」偏好值：由 tabRoots 派生，两者永不漂移。
@@ -62,6 +62,7 @@ public enum TiebaRouteTable {
     entry("explore", title: "", chrome: .hidden, tabIndex: 0),
     entry("notifications", title: "", chrome: .hidden, tabIndex: 2),
     entry("profile", title: "", chrome: .hidden, tabIndex: 3),
+    entry("search/dock", title: "搜索", tabIndex: TiebaTabIndex.search),
 
     // ── 压栈页 ──
     entry("forum/[name]", title: ""),
@@ -207,6 +208,7 @@ public enum TiebaRouteTable {
     case "explore": return .explore
     case "notifications": return .notifications(initialTab: Int(params["initialTab"] ?? ""))
     case "profile": return .profile
+    case "search/dock": return .dockSearch
     case "forum/[name]":
       return .forum(name: params["name"] ?? "", forumId: params["forumId"] ?? "")
     case "forum/[name]/detail":

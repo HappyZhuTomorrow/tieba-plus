@@ -160,7 +160,7 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
       tabRootHosts[idx] = host
       let nav = TiebaRootNavigationController(rootViewController: host)
       nav.delegate = self
-      nav.setNavigationBarHidden(true, animated: false)
+      nav.setNavigationBarHidden(route != .dockSearch, animated: false)
       tabNavs[idx] = nav
       if #unavailable(iOS 18.0) {
         // 降级：iOS 17 用经典 UITabBarItem（无 UITab / preferredPlacement /
@@ -183,6 +183,16 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
       // UITab 是 iOS 18 起的类型，只能在可用性分支里构造（循环里做不了类型声明）。
       var items: [UITab] = []
       for (idx, nav) in rootNavs.enumerated() {
+        if idx == TiebaTabIndex.search {
+          let search = UISearchTab { _ in
+            // UIKit 在选中时就需要宿主 navigationItem 上的搜索控制器才能从 Dock 展开。
+            (nav as? UINavigationController)?.topViewController?.loadViewIfNeeded()
+            return nav
+          }
+          if #available(iOS 26.0, *) { search.automaticallyActivatesSearch = true }
+          items.append(search)
+          continue
+        }
         let spec = Self.tabSpec(index: idx)
         let item = UITab(
           title: spec.title,
@@ -282,6 +292,7 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
     case 0: spec = ("house", "house.fill", "首页")
     case 1: spec = ("safari", "safari.fill", "进吧")
     case 2: spec = ("bell", "bell.fill", "消息")
+    case TiebaTabIndex.search: spec = ("magnifyingglass", "magnifyingglass", "搜索")
     default: spec = ("person", "person.fill", "我的")
     }
     return spec

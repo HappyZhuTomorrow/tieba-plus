@@ -10,7 +10,7 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
 
     var title: String {
       switch self {
-      case .thread: return "贴"
+      case .thread: return "帖"
       case .forum: return "吧"
       case .user: return "人"
       }
@@ -25,8 +25,9 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
   /// 整条；外观/键盘/清空钮由系统承担），外套 TiebaSearchFieldBox 对齐返回键。
   /// ⚠️ 不用 UISearchController：iOS 26 的 .integrated 把搜索栏摆到**尾随边**
   ///（SDK 原文 "on the trailing edge"），顶栏中间空一大片（真机实证）。
-  private let searchBarBox = TiebaSearchFieldBox()
-  private var searchBar: UISearchBar { searchBarBox.searchBar }
+  private lazy var searchBarBox = TiebaSearchFieldBox()
+  private let dockSearchController: UISearchController?
+  private var searchBar: UISearchBar { dockSearchController?.searchBar ?? searchBarBox.searchBar }
   private let segmented = UISegmentedControl(items: Tab.allCases.map(\.title))
   private let sortButton = UIButton(type: .system)
   private let sortRow = UIView()
@@ -62,8 +63,9 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
   /// 深链带进来的初始关键词（只消费一次，见 viewDidAppear）。
   private var initialKeyword: String
 
-  init(initialKeyword: String = "") {
+  init(initialKeyword: String = "", fromDock: Bool = false) {
     self.initialKeyword = initialKeyword
+    dockSearchController = fromDock ? UISearchController(searchResultsController: nil) : nil
     super.init(nibName: nil, bundle: nil)
   }
 
@@ -172,6 +174,10 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
       initialKeyword = ""
       commit(keyword)
     }
+    if #unavailable(iOS 26.0), let dockSearchController, !hasSearched {
+      dockSearchController.isActive = true
+      searchBar.becomeFirstResponder()
+    }
   }
 
   override func viewDidLayoutSubviews() {
@@ -195,14 +201,28 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
   /// 搜索栏挂宿主 navigationItem.titleView（本屏 chrome = .standard，宿主即栈里那屏）。
   private func setupSearchBar() {
     searchBar.delegate = self
-    searchBar.placeholder = "搜吧、搜贴、搜人"
+    searchBar.placeholder = dockSearchController == nil ? "搜吧、搜帖、搜人" : "搜索"
     searchBar.returnKeyType = .search
     searchBar.autocorrectionType = .no
     searchBar.autocapitalizationType = .none
     guard let host = parent as? TiebaRouteHostViewController else {
       preconditionFailure("搜索页必须挂在 TiebaRouteHostViewController 下")
     }
-    host.navigationItem.titleView = searchBarBox
+    if let dockSearchController {
+      host.definesPresentationContext = true
+      dockSearchController.obscuresBackgroundDuringPresentation = false
+      dockSearchController.hidesNavigationBarDuringPresentation = false
+      dockSearchController.scopeBarActivation = .onSearchActivation
+      searchBar.scopeButtonTitles = Tab.allCases.map(\.title)
+      searchBar.selectedScopeButtonIndex = activeTab.rawValue
+      host.navigationItem.hidesSearchBarWhenScrolling = false
+      if #available(iOS 26.0, *) {
+        host.navigationItem.searchBarPlacementAllowsExternalIntegration = true
+      }
+      host.navigationItem.searchController = dockSearchController
+    } else {
+      host.navigationItem.titleView = searchBarBox
+    }
   }
 
   private func setupSortButton() {
@@ -240,10 +260,9 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
   private func updateChrome() {
     // 聚焦就进历史/建议区（含"搜索后再点搜索框改词"，输入中的联想词才有地方显示）；
     // 收起键盘（commit / 滚动列表）立刻回到结果列表。
-    let editing = searchBar.isFirstResponder
-    let showHistory = !hasSearched || editing
-    let showSegment = hasSearched
-    let showSort = hasSearched && activeTab == .thread
+    let showHistory = showingSuggestions
+    let showSegment = dockSearchController == nil && hasSearched
+    let showSort = !showHistory && activeTab == .thread
     segmented.isHidden = !showSegment
     sortRow.isHidden = !showSort
     // 高度与间距一起归零才算真收起（内容区是绝对约束，跟着 sortRow 底边走）。
@@ -338,7 +357,11 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
   // MARK: - 搜索
 
   @objc private func handleTabChange() {
-    guard let next = Tab(rawValue: segmented.selectedSegmentIndex), next != activeTab else { return }
+    selectScope(segmented.selectedSegmentIndex)
+  }
+
+  private func selectScope(_ index: Int) {
+    guard let next = Tab(rawValue: index), next != activeTab else { return }
     TiebaSceneHaptics.fire("segment")
     activeTab = next
     updateChrome()
@@ -384,7 +407,7 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
     threadHits = []
     forumHits = []
     userHits = []
-    searchedTabs = [activeTab]
+    searchedTabs.removeAll()
     expandedIds = []
     updateChrome()
     runSearch(reset: true)
@@ -393,6 +416,10 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
   /// 结果区当前在显示什么（nil = 列表）：退出编辑态时按它还原（见 updateChrome）。
   private var currentState: TiebaState?
 
+  private var showingSuggestions: Bool {
+    !hasSearched || searchBar.searchTextField.isFirstResponder
+  }
+
   private func showState(_ state: TiebaState) {
     if case .loading = state {
       // 贴 tab 的真实行是 TweetCard → thread 同形；吧/人 = 通用行
@@ -400,21 +427,21 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
     }
     currentState = state
     stateView.state = state
-    stateView.isHidden = false
+    stateView.isHidden = showingSuggestions
     list.isHidden = true
   }
 
   private func showList() {
     currentState = nil
     stateView.isHidden = true
-    list.isHidden = false
+    list.isHidden = showingSuggestions
   }
 
   private func runSearch(reset: Bool) {
     guard !keyword.isEmpty else { return }
     // 下一页页码只在成功后提交：失败不回退就会跳过一页（page 保持原值可重试）。
     let requestPage = reset ? 1 : page + 1
-    if reset { page = 1 }
+    if reset, activeTab == .thread { page = 1 }
     requestSeq += 1
     let seq = requestSeq
     let target = activeTab
@@ -769,6 +796,10 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
 // MARK: - UISearchBarDelegate
 
 extension TiebaSearchViewController: UISearchBarDelegate {
+  func searchBar(_ searchBar: UISearchBar, selectedScopeButtonIndexDidChange selectedScope: Int) {
+    selectScope(selectedScope)
+  }
+
   func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
     // 编辑态决定历史/建议区可见性（聚焦显示建议，收起键盘回结果）。
     updateChrome()
@@ -779,13 +810,13 @@ extension TiebaSearchViewController: UISearchBarDelegate {
   func searchBarTextDidBeginEditing(_ searchBar: UISearchBar) {
     // 裸 UISearchBar 默认不显示取消按钮（只有 UISearchController 才自带）：不打开的话
     // 下面 searchBarCancelButtonClicked 的「空文本点取消=返回」整段永远不可达。
-    searchBar.showsCancelButton = true
+    if dockSearchController == nil { searchBar.showsCancelButton = true }
     updateChrome()
     refreshSuggestionDisplay()
   }
 
   func searchBarTextDidEndEditing(_ searchBar: UISearchBar) {
-    searchBar.showsCancelButton = false
+    if dockSearchController == nil { searchBar.showsCancelButton = false }
     updateChrome()
   }
 
@@ -795,6 +826,26 @@ extension TiebaSearchViewController: UISearchBarDelegate {
   }
 
   func searchBarCancelButtonClicked(_ searchBar: UISearchBar) {
+    if dockSearchController != nil {
+      requestSeq += 1
+      suggestTask?.cancel()
+      searchBar.text = ""
+      keyword = ""
+      hasSearched = false
+      isLoading = false
+      hasMore = false
+      activeTab = .thread
+      searchBar.selectedScopeButtonIndex = activeTab.rawValue
+      remoteSuggestions = []
+      refreshHistory()
+      updateChrome()
+      // iOS 26 的 UISearchTab 自带收合动画和原 tab 恢复。旧系统只收起搜索控制器。
+      if #unavailable(iOS 26.0), let tabs = tabBarController as? TiebaMainTabBarController {
+        dockSearchController?.isActive = false
+        tabs.selectRoute(tabs.tabBeforeSearch)
+      }
+      return
+    }
     searchBar.resignFirstResponder()
     if (searchBar.text ?? "").isEmpty {
       TiebaNavigator.shared.goBack()

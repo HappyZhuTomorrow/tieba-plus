@@ -8,4 +8,5 @@
 enum TiebaTabIndex {
   /// 消息 tab。
   static let notifications = 2
+  static let search = 4
 }

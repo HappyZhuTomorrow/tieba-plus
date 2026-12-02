@@ -15,6 +15,7 @@ public enum TiebaRoute: Equatable, Hashable, Sendable {
   /// 消息根屏；initialTab = 深链 tiebalite://notifications/N 的目标分段。
   case notifications(initialTab: Int?)
   case profile
+  case dockSearch
 
   // ── 帖子 / 楼中楼 / 帖子更多 ──
   case thread(id: String, postId: String? = nil, seeLz: Bool = false, fromFavorites: Bool = false)
@@ -71,6 +72,7 @@ public enum TiebaRoute: Equatable, Hashable, Sendable {
     case .explore: return "explore"
     case .notifications: return "notifications"
     case .profile: return "profile"
+    case .dockSearch: return "search/dock"
     case .thread: return "thread/[id]"
     case .subposts: return "thread/[id]/subposts"
     case .threadMore: return "thread/[id]/more"
@@ -117,6 +119,7 @@ public enum TiebaRoute: Equatable, Hashable, Sendable {
     case .notifications(let initialTab):
       return "/notifications" + Self.query([("initialTab", initialTab.map(String.init))])
     case .profile: return "/profile"
+    case .dockSearch: return "/search/dock"
     case .thread(let id, let postId, let seeLz, let fromFavorites):
       return "/thread/\(Self.segment(id))" + Self.query([
         ("postId", postId),

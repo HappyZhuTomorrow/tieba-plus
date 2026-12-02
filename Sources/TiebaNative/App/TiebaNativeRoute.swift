@@ -146,6 +146,8 @@ public enum TiebaNativeRouteTable {
     // 搜索（原 src/app/search/index.tsx）：系统搜索栏 + 贴吧人三桶 + 历史。
     case .search(let keyword):
       return TiebaSearchViewController(initialKeyword: keyword)
+    case .dockSearch:
+      return TiebaSearchViewController(fromDock: true)
     // 吧内搜索（原 src/app/forum/[name]/search.tsx）：排序/筛选 + 吧维度历史。
     case .forumSearch(let name, let forumId):
       return TiebaForumSearchViewController(name: name, forumId: forumId)

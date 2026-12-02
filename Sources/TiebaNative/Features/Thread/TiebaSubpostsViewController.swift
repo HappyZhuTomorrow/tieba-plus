@@ -17,6 +17,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
   private let forumName: String
   private let threadTitle: String
   private let focusID: String?
+  private var didAppearForFocus = false
   private var needsInitialFocus: Bool
   private var focusTopInset: CGFloat = 0
   private var focusBottomInset: CGFloat = 0
@@ -340,6 +341,13 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     applyParentHeaderOffset()
   }
 
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    didAppearForFocus = true
+    view.layoutIfNeeded()
+    focusReplyIfReady()
+  }
+
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
     focusReplyIfReady()
@@ -509,7 +517,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     let palette = list.palette.base
     let accountUid = TiebaBackgroundSnapshot.shared.uid
     let hideBlocked = TiebaPreferenceSnapshot.bool("hideBlockedContent", default: false)
-    let shouldStickToTop = list.isHidden || list.isAtTop
+    let shouldStickToTop = !needsInitialFocus && (list.isHidden || list.isAtTop)
     let existingParent = parentModel
     let box = PreparedSubpostsPage()
     driver.publishPrepared(fresh: fresh, appendOnly: appendOnly) { key, width in
@@ -600,7 +608,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
 
   /// 只在初次进入时移动视口，点赞、分页、切换主题都保留用户的阅读位置。
   @discardableResult private func focusReplyIfReady() -> Bool {
-    guard needsInitialFocus, let focusID, !list.isHidden, list.window != nil,
+    guard didAppearForFocus, needsInitialFocus, let focusID, !list.isHidden, list.window != nil,
           let index = rowPosts.firstIndex(where: { $0.id == focusID }) else { return false }
     let centerY = (view.safeAreaInsets.top + list.bounds.height - view.safeAreaInsets.bottom - 72) / 2
     guard centerY > 0 else { return false }

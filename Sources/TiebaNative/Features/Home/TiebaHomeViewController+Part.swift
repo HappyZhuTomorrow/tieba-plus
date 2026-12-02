@@ -41,7 +41,13 @@ extension TiebaHomeViewController: UICollectionViewDelegate {
     collectionView.deselectItem(at: indexPath, animated: false)
     guard displayedForums.indices.contains(indexPath.item) else { return }
     TiebaSceneHaptics.fire("press")
-    openForum(displayedForums[indexPath.item].forumName)
+    let forum = displayedForums[indexPath.item]
+    let id = forum.forumId
+    openForum(forum.forumName) { [weak self, weak collectionView] in
+      guard let collectionView, let path = self?.dataSource?.indexPath(for: id),
+            collectionView.indexPathsForVisibleItems.contains(path) else { return nil }
+      return (collectionView.cellForItem(at: path) as? TiebaHomeForumCell)?.card
+    }
   }
 
   /// 首屏入场批次边界：首个布局趟里所有 willDisplay 走完（下个 runloop 清标志），
@@ -70,7 +76,7 @@ final class TiebaHomeForumCell: UICollectionViewCell {
   /// （cell 裁剪 + 复用），必须跑在 window 级的穿透覆盖容器上（见 TiebaFlightTransition）。
   var signFlightSourceView: UIView { avatar }
 
-  private let card = UIView()
+  let card = UIView()
   /// 行底通栏发际线（扁平档用；单列时才是"行与行的分隔"，双列由网格间距分隔）。
   private let rowHairline = UIView()
   private let avatar = TiebaForumAvatarView(size: 38)
@@ -318,6 +324,7 @@ extension TiebaHomeForumCell: UIContextMenuInteractionDelegate {
 // MARK: - 最近访问药丸
 
 final class TiebaHistoryPill: UIControl {
+  var forumName: String? { label.text }
   private let surface = UIView()
   private let avatar = TiebaForumAvatarView(size: 20)
   private let label = UILabel()

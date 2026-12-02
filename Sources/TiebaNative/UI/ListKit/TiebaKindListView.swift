@@ -1407,14 +1407,16 @@ public final class TiebaKindListContentView: UIView {
   }
 
   /// 关闭详情时重新查找可见卡片，避免收藏、刷新或复用后缩回另一行。
-  func visibleThreadCard(at index: Int) -> UIView? {
+  func visibleCard(at index: Int, region: String = "card") -> UIView? {
     let path = IndexPath(item: index, section: 0)
     guard collectionView.indexPathsForVisibleItems.contains(path),
           let cell = collectionView.cellForItem(at: path) else { return nil }
-    return (cell as? TiebaKindListFeedCell)?.transitionCard ?? cell.contentView
+    if let feed = cell as? TiebaKindListFeedCell { return feed.transitionView(for: region) }
+    if let simple = cell as? TiebaKindListViewCell { return simple.transitionView(for: region) }
+    return cell.contentView
   }
 
-  func threadCardSource(at index: Int) -> TiebaThreadCardSource {
+  func cardSource(at index: Int, region: String = "card") -> TiebaCardSource {
     let path = IndexPath(item: index, section: 0)
     let cell = collectionView.cellForItem(at: path) as? TiebaKindListFeedCell
     let threadID = cell?.displayedThreadID
@@ -1429,18 +1431,23 @@ public final class TiebaKindListContentView: UIView {
       }
       let exact = identity.flatMap { id in visible.first { self.contentIdentity(at: $0.item) == id } }
       let match = exact ?? (visible.contains(path) && sameThread(path) ? path : visible.first(where: sameThread))
-      return match.flatMap { self.visibleThreadCard(at: $0.item) }
+      return match.flatMap { self.visibleCard(at: $0.item, region: region) }
     }
   }
 
   private func handleTap(at indexPath: IndexPath, point: CGPoint) {
     guard !pageKey.isEmpty else { return }
     let index = indexPath.item
+    func select(_ region: String, actionIndex: Int? = nil) {
+      TiebaCardTransition.withSource(cardSource(at: index, region: region)) {
+        onListEvent?(.rowTap(index: index, region: region, actionIndex: actionIndex))
+      }
+    }
     // 信息流行：命中区域按行模型 layoutPlan 判定（几何单一来源 = TiebaFeedRowInteraction），
     // 真实图片点击 → 原生查看器直开（不发事件）。
     if kind(at: index, pageKey: pageKey) == .feed {
       guard let row = feedModel(at: index) else {
-        onListEvent?(.rowTap(index: index, region: "card", actionIndex: nil))
+        select("card")
         return
       }
       let hit = TiebaFeedRowInteraction.tapRegion(for: point, row: row)
@@ -1460,16 +1467,16 @@ public final class TiebaKindListContentView: UIView {
         // 也说明这里必须落到卡）。
         // 媒体区空白 → 这一下同样进帖，快照按同一判据补写。
         writeThreadSnapshot(row: row, at: indexPath)
-        onListEvent?(.rowTap(index: index, region: "card", actionIndex: nil))
+        select("card")
         return
       }
-      onListEvent?(.rowTap(index: index, region: hit.region, actionIndex: hit.actionIndex))
+      select(hit.region, actionIndex: hit.actionIndex)
       return
     }
     // 简单行：命中区域由行视图给出（"avatar" = 作者点击区，其余 = 整卡）。
     let cell = collectionView.cellForItem(at: indexPath) as? TiebaKindListViewCell
     let region = cell?.hitRegion(at: point) ?? "card"
-    onListEvent?(.rowTap(index: index, region: region, actionIndex: nil))
+    select(region)
   }
 
   /// 图片带的**初始**预取区间：与带视口相交的格 + 其后 2 格（与

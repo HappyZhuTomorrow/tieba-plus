@@ -558,7 +558,16 @@ extension TiebaForumMembersViewController: UICollectionViewDelegate {
     let member = groups[group].members[index]
     guard !member.userId.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
-    TiebaNavigator.shared.navigate(.user(uid: member.userId))
+    let uid = member.userId
+    TiebaNavigator.shared.navigate(.user(uid: uid), from: { [weak self, weak collectionView] in
+      guard let self, let collectionView else { return nil }
+      let path = collectionView.indexPathsForVisibleItems.first { path in
+        guard case .member(let group, let index)? = self.dataSource.itemIdentifier(for: path),
+              self.groups.indices.contains(group), self.groups[group].members.indices.contains(index) else { return false }
+        return self.groups[group].members[index].userId == uid
+      }
+      return path.flatMap { collectionView.cellForItem(at: $0)?.contentView }
+    })
   }
 
   func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt indexPath: IndexPath) -> Bool {

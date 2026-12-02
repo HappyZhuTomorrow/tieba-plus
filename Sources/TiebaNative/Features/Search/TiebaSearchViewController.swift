@@ -595,7 +595,7 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
         // 转发引用卡 → 原帖；老数据缺 tid 退回整卡进帖。
         if let quoteId = TiebaFeedRowInteraction.quotedThreadId(in: thread.row) {
           TiebaSceneHaptics.fire("press")
-          TiebaNavigator.shared.navigate(.thread(id: quoteId), from: list.threadCardSource(at: index))
+          TiebaNavigator.shared.navigate(.thread(id: quoteId), from: list.cardSource(at: index))
         } else {
           openThread(thread, at: index)
         }
@@ -693,7 +693,7 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
   private func openThread(_ hit: TiebaSearchAPI.ThreadHit, at index: Int) {
     guard !hit.id.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
-    TiebaNavigator.shared.navigate(.thread(id: hit.id), from: list.threadCardSource(at: index))
+    TiebaNavigator.shared.navigate(.thread(id: hit.id), from: list.cardSource(at: index))
   }
 
   private func shareThread(_ hit: TiebaSearchAPI.ThreadHit) {

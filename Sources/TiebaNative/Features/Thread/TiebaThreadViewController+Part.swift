@@ -48,7 +48,9 @@ extension TiebaThreadViewController {
     button.accessibilityLabel = label
     button.accessibilityHint = "打开吧主页"
     button.load(url: url)
-    button.onTap = { [weak self] in self?.openForum() }
+    button.onTap = { [weak self, weak item] in
+      TiebaCardTransition.withSource({ [weak item] in item }) { self?.openForum() }
+    }
     return remember([UIBarButtonItem(customView: item)])
   }
 

@@ -1088,7 +1088,11 @@ private final class TiebaDMMessageCell: UITableViewCell {
 
   @objc private func handleAvatarTap(_ gesture: UITapGestureRecognizer) {
     let isRight = (gesture.view?.tag ?? 0) == 1
-    onAvatarTap?(isRight)
+    let localID = currentMessage?.localId
+    TiebaCardTransition.withSource({ [weak self] in
+      guard let self, let localID, self.currentMessage?.localId == localID else { return nil }
+      return isRight ? self.rightAvatar : self.leftAvatar
+    }) { onAvatarTap?(isRight) }
   }
 
   @objc private func handleImageTap() {

@@ -1221,9 +1221,18 @@ final class TiebaPostRowView: UIView {
     TiebaInteractiveMotion.press(pressFeedbackView(for: control), pressed: false)
   }
 
+  private func sendNavigationEvent(_ event: TiebaPostRowEvent, fromAvatar: Bool = false) {
+    let postID = model?.post.id
+    TiebaCardTransition.withSource({ [weak self] in
+      guard let self, let postID, self.model?.post.id == postID else { return nil }
+      if fromAvatar, let avatar = self.avatarView { return avatar }
+      return self
+    }) { onEvent?(event) }
+  }
+
   @objc private func handleAvatar() {
     TiebaSceneHaptics.fire("press")
-    onEvent?(.avatar)
+    sendNavigationEvent(.avatar, fromAvatar: true)
   }
 
   @objc private func handleAgree() {
@@ -1481,7 +1490,7 @@ extension TiebaPostRowView {
     case "user":
       let uid = query("uid")
       guard !uid.isEmpty else { return }
-      onEvent?(.user(uid))
+      sendNavigationEvent(.user(uid))
     case "link":
       let raw = query("url")
       guard !raw.isEmpty else { return }

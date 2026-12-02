@@ -537,13 +537,22 @@ final class TiebaFormListView: UIView {
     return model[indexPath.section][indexPath.row]
   }
 
+  private func sendRowPress(_ id: String) {
+    TiebaCardTransition.withSource({ [weak self] in
+      guard let self, let path = self.tableView.indexPathsForVisibleRows?.first(where: {
+        self.row(at: $0)?.id == id
+      }) else { return nil }
+      return self.tableView.cellForRow(at: path)?.contentView
+    }) { onRowPress?(id) }
+  }
+
   private func handleRowPress(_ row: TiebaFormRow) {
     guard !row.disabled else { return }
     switch row.kind {
     case .confirm:
       presentConfirm(for: row)
     default:
-      onRowPress?(row.id)
+      sendRowPress(row.id)
     }
   }
 
@@ -608,7 +617,7 @@ extension TiebaFormListView: UITableViewDataSource, UITableViewDelegate {
       rowDisabled: row.disabled,
       onToggle: { [weak self] value in self?.onToggle?(row.id, value) },
       onPick: { [weak self] value in self?.onPick?(row.id, value) },
-      onRowPress: { [weak self] in self?.onRowPress?(row.id) },
+      onRowPress: { [weak self] in self?.sendRowPress(row.id) },
       onMenuPick: { [weak self] menuID in self?.onPick?(row.id, menuID) },
       onTextChange: { [weak self] text in self?.onTextChange?(row.id, text) },
       onColorChange: { [weak self] hex in self?.onColorChange?(row.id, hex) },

@@ -262,6 +262,7 @@ public final class TiebaSimpleRowView: UIView {
   // MARK: 子视图
 
   private let cardView = UIView()
+  var transitionAvatar: UIView? { avatarView.isHidden || avatarView.bounds.isEmpty ? nil : avatarView }
   private let avatarView = UIImageView()
   private let avatarInitialLabel = UILabel()
   private let titleLabel = UILabel()

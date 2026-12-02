@@ -12,7 +12,7 @@ final class TiebaForumDetailViewController: UIViewController, TiebaNativeScreen 
   private let refreshControl = UIRefreshControl()
   private let stateView = UIContentUnavailableView(configuration: .loading())
 
-  private enum Row {
+  private enum Row: Equatable {
     case profile
     case stats
     case link(route: TiebaRoute, title: String, subtitle: String, icon: String, tint: UIColor)
@@ -257,7 +257,14 @@ extension TiebaForumDetailViewController: UITableViewDataSource, UITableViewDele
 
   func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
     tableView.deselectRow(at: indexPath, animated: true)
-    open(sections[indexPath.section].rows[indexPath.row])
+    let row = sections[indexPath.section].rows[indexPath.row]
+    TiebaCardTransition.withSource({ [weak self, weak tableView] in
+      guard let self, let tableView, let path = tableView.indexPathsForVisibleRows?.first(where: {
+        self.sections.indices.contains($0.section) && self.sections[$0.section].rows.indices.contains($0.row)
+          && self.sections[$0.section].rows[$0.row] == row
+      }) else { return nil }
+      return tableView.cellForRow(at: path)?.contentView
+    }) { open(row) }
   }
 }
 

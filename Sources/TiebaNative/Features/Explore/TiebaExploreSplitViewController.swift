@@ -322,7 +322,9 @@ final class TiebaExploreSplitViewController: UIViewController, TiebaTabReselecta
   private func openActiveForum() {
     guard !activeForumName.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
-    TiebaNavigator.shared.navigate(.forum(name: activeForumName, forumId: activeForumId))
+    TiebaNavigator.shared.navigate(
+      .forum(name: activeForumName, forumId: activeForumId), from: { [weak self] in self?.forumButton }
+    )
   }
 
   // MARK: - 布局

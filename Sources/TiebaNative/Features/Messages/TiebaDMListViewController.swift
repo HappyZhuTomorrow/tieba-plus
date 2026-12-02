@@ -335,7 +335,13 @@ extension TiebaDMListViewController: UITableViewDataSource, UITableViewDelegate 
         uid: String(conv.peerUid),
         name: conv.displayName,
         portrait: conv.peerPortrait
-      )
+      ),
+      from: { [weak self, weak tableView] in
+        guard let self, let tableView, let path = tableView.indexPathsForVisibleRows?.first(where: {
+          self.conversations.indices.contains($0.row) && self.conversations[$0.row].peerUid == conv.peerUid
+        }) else { return nil }
+        return tableView.cellForRow(at: path)?.contentView
+      }
     )
   }
 

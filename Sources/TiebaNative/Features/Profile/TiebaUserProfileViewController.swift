@@ -592,7 +592,7 @@ final class TiebaUserProfileViewController: UIViewController, TiebaNativeScreen 
       // 转发引用卡 → 原帖；老数据缺 tid 退回整卡进帖。
       if let quoteId = TiebaFeedRowInteraction.quotedThreadId(in: row) {
         TiebaSceneHaptics.fire("press")
-        TiebaNavigator.shared.navigate(.thread(id: quoteId), from: list.threadCardSource(at: index))
+        TiebaNavigator.shared.navigate(.thread(id: quoteId), from: list.cardSource(at: index))
       } else {
         openThread(row, at: index)
       }
@@ -605,7 +605,7 @@ final class TiebaUserProfileViewController: UIViewController, TiebaNativeScreen 
     let id = TiebaSimpleRowParser.string(row["threadId"]) ?? ""
     guard !id.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
-    TiebaNavigator.shared.navigate(.thread(id: id), from: list.threadCardSource(at: index))
+    TiebaNavigator.shared.navigate(.thread(id: id), from: list.cardSource(at: index))
   }
 
   private func openForum(_ name: String) {

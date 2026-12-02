@@ -94,6 +94,10 @@ final class TiebaKindListViewCell: UICollectionViewCell {
   }
 
   /// 命中区域（行视图按点判定）："avatar" = 作者点击区（头像/昵称）。
+  func transitionView(for region: String) -> UIView {
+    region == "avatar" ? rowView.transitionAvatar ?? rowView : rowView
+  }
+
   func hitRegion(at point: CGPoint) -> String {
     rowView.hitRegion(atPoint: point)
   }
@@ -161,7 +165,11 @@ final class TiebaKindListFeedCell: UICollectionViewCell {
     rowView.apply(pageKey: pageKey, index: index, model: model)
   }
 
-  var transitionCard: UIView { rowView.cardView.isHidden ? rowView.bannerView : rowView.cardView }
+  func transitionView(for region: String) -> UIView {
+    if region == "avatar", !rowView.avatarContainer.isHidden { return rowView.avatarContainer }
+    if region == "chip", !rowView.chipView.isHidden { return rowView.chipView }
+    return rowView.cardView.isHidden ? rowView.bannerView : rowView.cardView
+  }
   var displayedThreadID: String? { rowView.model?.threadId }
 
   var renderedModelWidth: CGFloat? { rowView.renderedModelWidth }

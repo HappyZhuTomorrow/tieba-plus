@@ -352,15 +352,20 @@ final class TiebaHotListViewController: UIViewController, TiebaTabReselectable {
     ) == true {
       return
     }
-    TiebaNavigator.shared.navigate(.thread(id: id), from: { [weak self] in
-      guard let self else { return nil }
+    TiebaNavigator.shared.navigate(.thread(id: id), from: cardSource(at: index))
+  }
+
+  private func cardSource(at index: Int) -> TiebaCardSource {
+    let id = TiebaSimpleRowParser.string(threads[index].row["id"])
+    return { [weak self] in
+      guard let self, let id, !id.isEmpty else { return nil }
       for path in self.collectionView.indexPathsForVisibleItems where self.threads.indices.contains(path.item) {
         if TiebaSimpleRowParser.string(self.threads[path.item].row["id"]) == id {
           return (self.collectionView.cellForItem(at: path) as? TiebaHotListCell)?.cardView
         }
       }
       return nil
-    })
+    }
   }
 
   private func openForum(_ index: Int) {
@@ -368,7 +373,7 @@ final class TiebaHotListViewController: UIViewController, TiebaTabReselectable {
     let name = TiebaFeedRowFallback.resolve(threads[index].row).name
     guard !name.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
-    TiebaNavigator.shared.navigate(.forum(name: name))
+    TiebaNavigator.shared.navigate(.forum(name: name), from: cardSource(at: index))
   }
 
   private func openAuthor(_ index: Int) {
@@ -376,7 +381,7 @@ final class TiebaHotListViewController: UIViewController, TiebaTabReselectable {
     let uid = TiebaSimpleRowParser.string(threads[index].row["authorId"]) ?? ""
     guard !uid.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
-    TiebaNavigator.shared.navigate(.user(uid: uid))
+    TiebaNavigator.shared.navigate(.user(uid: uid), from: cardSource(at: index))
   }
 
   // MARK: - 长按卡片菜单的四个动作（分享 / 复制内容 / 不感兴趣 / 屏蔽作者）
@@ -1060,7 +1065,9 @@ final class TiebaHotHeaderView: UICollectionReusableView {
     topicsContainer.isHidden = topics.isEmpty
     for (index, topic) in topics.prefix(8).enumerated() {
       let chip = TiebaHotTopicChip(index: index, title: topic.name)
-      chip.onTap = { onTopic(topic) }
+      chip.onTap = { [weak chip] in
+        TiebaCardTransition.withSource({ [weak chip] in chip }) { onTopic(topic) }
+      }
       topicRow.addArrangedSubview(chip)
     }
 

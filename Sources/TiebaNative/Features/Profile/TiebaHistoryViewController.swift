@@ -475,7 +475,7 @@ final class TiebaHistoryViewController: UIViewController, TiebaNativeScreen {
     let id = entry.threadId.isEmpty ? entry.id : entry.threadId
     guard !id.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
-    TiebaNavigator.shared.navigate(.thread(id: id), from: list.threadCardSource(at: index))
+    TiebaNavigator.shared.navigate(.thread(id: id), from: list.cardSource(at: index))
   }
 
   private func openForum(_ name: String) {

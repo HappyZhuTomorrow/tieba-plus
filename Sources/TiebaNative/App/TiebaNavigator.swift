@@ -325,6 +325,11 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
   /// tab 根屏，navigate 在 tab 分流就 return），却为不可达路径留了一处无防御下标
   /// targetNav.viewControllers[0]（栈空即崩）——整层已删，行为零变化。
   public func navigate(_ route: TiebaRoute) -> Bool {
+    navigate(route, from: nil)
+  }
+
+  @discardableResult
+  func navigate(_ route: TiebaRoute, from source: TiebaCardSource?) -> Bool {
     let entry = TiebaRouteTable.entry(named: route.name)
     if let tabIdx = entry?.tabIndex {
       // tab 根屏：语义是"切到那个 tab"，不是压栈。expo-router 里
@@ -340,17 +345,11 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
       }
       return true
     }
-    pushRoute(route)
+    pushRoute(route, card: source)
     return true
   }
 
-  @discardableResult
-  func navigate(_ route: TiebaRoute, from card: TiebaThreadCardSource?) -> Bool {
-    pushRoute(route, card: card)
-    return true
-  }
-
-  private func pushRoute(_ route: TiebaRoute, card: TiebaThreadCardSource? = nil) {
+  private func pushRoute(_ route: TiebaRoute, card: TiebaCardSource?) {
     guard let nav = currentNav else { return }
     // 连点去重：同一路由 450ms 内只认一次（原 RN 侧靠 Pressable 的按压态挡，
     // 原生栏按钮没有那层，快速双击会压出两屏同样内容）。
@@ -379,8 +378,8 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
       if #unavailable(iOS 18.0) {
         host.hidesBottomBarWhenPushed = true
       }
-      if case .thread = route, let card {
-        MainActor.assumeIsolated { host.configureCardTransition(from: card) }
+      MainActor.assumeIsolated {
+        host.configureCardTransition(from: card ?? TiebaCardTransition.selection)
       }
       targetNav.pushViewController(host, animated: true)
     case .subpostsPanel:
@@ -696,9 +695,9 @@ extension TiebaNavigator: UINavigationControllerDelegate {
     to toVC: UIViewController
   ) -> UIViewControllerAnimatedTransitioning? {
     let host = (operation == .pop ? fromVC : toVC) as? TiebaRouteHostViewController
-    guard let source = host?.threadCardSource else { return nil }
+    guard let host, let source = host.cardSource else { return nil }
     // iOS 18 起由 UIKit 同时负责缩放和交互式返回。
-    if #available(iOS 18.0, *), !UIAccessibility.isReduceMotionEnabled { return nil }
+    if #available(iOS 18.0, *), host.preferredTransition != nil, !UIAccessibility.isReduceMotionEnabled { return nil }
     return TiebaCardAnimator(opening: operation == .push, source: source)
   }
 

@@ -254,7 +254,10 @@ public final class TiebaTopicHeaderView: UIView, TiebaKindListHeaderView {
   @objc private func handleChipTap(_ chip: TiebaTopicForumChipView) {
     TiebaSceneHaptics.fire("press")
     guard !chip.forumName.isEmpty else { return }
-    onAction?(.topic(.forum(name: chip.forumName)), [:])
+    let name = chip.forumName
+    TiebaCardTransition.withSource({ [weak chip] in chip?.forumName == name ? chip : nil }) {
+      onAction?(.topic(.forum(name: name)), [:])
+    }
   }
 
   deinit {

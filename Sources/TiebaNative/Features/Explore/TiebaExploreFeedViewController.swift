@@ -594,7 +594,7 @@ final class TiebaExploreFeedViewController: UIViewController, TiebaTabReselectab
       if let quoteId = TiebaFeedRowInteraction.quotedThreadId(in: thread) {
         TiebaSceneHaptics.fire("press")
         if onOpenThread?(quoteId, nil, nil, nil) == true { return }
-        TiebaNavigator.shared.navigate(.thread(id: quoteId), from: list.threadCardSource(at: index))
+        TiebaNavigator.shared.navigate(.thread(id: quoteId), from: list.cardSource(at: index))
       } else {
         openThread(thread, at: index)
       }
@@ -687,7 +687,7 @@ final class TiebaExploreFeedViewController: UIViewController, TiebaTabReselectab
     ) == true {
       return
     }
-    TiebaNavigator.shared.navigate(.thread(id: target.threadId, postId: target.replyPostId), from: list.threadCardSource(at: index))
+    TiebaNavigator.shared.navigate(.thread(id: target.threadId, postId: target.replyPostId), from: list.cardSource(at: index))
   }
 
   private func shareThread(_ thread: [String: Any]) {

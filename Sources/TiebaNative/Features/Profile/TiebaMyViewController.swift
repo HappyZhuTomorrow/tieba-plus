@@ -361,7 +361,9 @@ final class TiebaMyViewController: UIViewController, TiebaTabReselectable {
   @objc private func handleCardTap() {
     guard TiebaUserAPI.isLoggedIn else { return }
     TiebaSceneHaptics.fire("press")
-    TiebaUserAPI.navigateToOwnProfile()
+    TiebaCardTransition.withSource({ [weak self] in self?.card }) {
+      TiebaUserAPI.navigateToOwnProfile()
+    }
   }
 
   private func handleRowPress(_ id: String) {

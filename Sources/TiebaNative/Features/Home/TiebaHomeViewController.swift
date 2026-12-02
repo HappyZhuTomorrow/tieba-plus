@@ -296,9 +296,9 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
     searchButton.setContentHuggingPriority(.defaultLow, for: .horizontal)
     searchButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     searchButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-    searchButton.addAction(UIAction { _ in
+    searchButton.addAction(UIAction { [weak self] _ in
       TiebaSceneHaptics.fire("press")
-      TiebaNavigator.shared.navigate(.search())
+      TiebaNavigator.shared.navigate(.search(), from: { [weak self] in self?.searchButton })
     }, for: .touchUpInside)
 
     for button in [signButton, sortButton] {
@@ -662,7 +662,10 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
       control.configure(name: forum.forumName, avatar: forum.avatar)
       control.addAction(UIAction { [weak self] _ in
         TiebaSceneHaptics.fire("press")
-        self?.openForum(forum.forumName)
+        let name = forum.forumName
+        self?.openForum(name) { [weak self] in
+          self?.historyStack.arrangedSubviews.first { ($0 as? TiebaHistoryPill)?.forumName == name }
+        }
       }, for: .touchUpInside)
       control.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
       historyStack.addArrangedSubview(control)
@@ -1155,16 +1158,18 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
     }
   }
 
-  func openForum(_ name: String) {
+  func openForum(_ name: String, from source: @escaping TiebaCardSource) {
     guard !name.isEmpty else { return }
-    TiebaNavigator.shared.navigate(.forum(name: name))
+    TiebaNavigator.shared.navigate(.forum(name: name), from: source)
   }
 
   // MARK: - 动作
 
   private func handleAvatarTap() {
     TiebaSceneHaptics.fire("press")
-    TiebaUserAPI.navigateToOwnProfile()
+    TiebaCardTransition.withSource({ [weak self] in self?.avatarView }) {
+      TiebaUserAPI.navigateToOwnProfile()
+    }
   }
 
   private func handleSortTap() {

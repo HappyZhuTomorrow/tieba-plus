@@ -494,13 +494,19 @@ final class TiebaMessageListViewController: UIViewController, TiebaNotifications
   private func handleRowTap(index: Int, region: String) {
     guard visibleItems.indices.contains(index) else { return }
     let item = visibleItems[index]
+    let source: TiebaCardSource = { [weak self] in
+      guard let self, let current = self.visibleItems.firstIndex(where: {
+        $0.id == item.id && $0.createTime == item.createTime
+      }) else { return nil }
+      return self.list.visibleCard(at: current, region: region)
+    }
     if !item.isRead {
       markVisibleItemRead(at: index)
     }
     if region == "avatar" {
       guard !item.fromUserId.isEmpty else { return }
       TiebaSceneHaptics.fire("press")
-      TiebaNavigator.shared.navigate(.user(uid: item.fromUserId))
+      TiebaNavigator.shared.navigate(.user(uid: item.fromUserId), from: source)
       return
     }
     guard !item.threadId.isEmpty else { return }
@@ -508,12 +514,7 @@ final class TiebaMessageListViewController: UIViewController, TiebaNotifications
     // postId 空 = 只进主帖（原 ?postId= 查询串的类型化等价）。
     TiebaNavigator.shared.navigate(
       .thread(id: item.threadId, postId: item.postId.isEmpty ? nil : item.postId),
-      from: { [weak self] in
-        guard let self, let current = self.visibleItems.firstIndex(where: {
-          $0.id == item.id && $0.createTime == item.createTime
-        }) else { return nil }
-        return self.list.visibleThreadCard(at: current)
-      }
+      from: source
     )
   }
 

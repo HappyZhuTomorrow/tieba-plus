@@ -359,7 +359,7 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
       )
       return
     }
-    TiebaNavigator.shared.navigate(.thread(id: hit.threadId), from: list.threadCardSource(at: index))
+    TiebaNavigator.shared.navigate(.thread(id: hit.threadId), from: list.cardSource(at: index))
   }
 }
 

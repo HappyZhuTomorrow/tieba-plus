@@ -780,6 +780,8 @@ final class TiebaForumHeaderView: UIView, TiebaKindListHeaderView {
   }
 
   @objc private func handleCardTap() {
-    onAction?(.forum(.card), [:])
+    TiebaCardTransition.withSource({ [weak self] in self?.card }) {
+      onAction?(.forum(.card), [:])
+    }
   }
 }

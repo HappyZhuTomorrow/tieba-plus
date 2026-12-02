@@ -344,15 +344,16 @@ final class TiebaHotListViewController: UIViewController, TiebaTabReselectable {
     TiebaSceneHaptics.fire("press")
     let forumName = TiebaFeedRowFallback.resolve(row).name
     let forumId = TiebaSimpleRowParser.string(row["forumId"]) ?? ""
-    if onOpenThread?(
-      id,
-      nil,
-      forumName.isEmpty ? nil : forumName,
-      forumId.isEmpty ? nil : forumId
-    ) == true {
-      return
+    let source = cardSource(at: index)
+    TiebaCardTransition.withSource(source) {
+      if onOpenThread?(
+        id,
+        nil,
+        forumName.isEmpty ? nil : forumName,
+        forumId.isEmpty ? nil : forumId
+      ) == true { return }
+      TiebaNavigator.shared.navigate(.thread(id: id), from: source)
     }
-    TiebaNavigator.shared.navigate(.thread(id: id), from: cardSource(at: index))
   }
 
   private func cardSource(at index: Int) -> TiebaCardSource {

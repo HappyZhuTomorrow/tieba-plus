@@ -537,6 +537,20 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
     activeNav?.topViewController as? TiebaRouteHostViewController
   }
 
+  @MainActor
+  func openThreadFromSubposts(threadId: String, postId: String) {
+    // 面板收起后再取当前宿主；iPad 的帖子也可能嵌在分栏详情里。
+    func focusInVisibleThread(_ screen: UIViewController) -> Bool {
+      guard screen.viewIfLoaded?.window != nil, !screen.view.isHidden else { return false }
+      if let thread = screen as? TiebaThreadViewController {
+        return thread.focusLoadedPost(postId, in: threadId)
+      }
+      return screen.children.contains(where: focusInVisibleThread)
+    }
+    if let host = currentHost(), focusInVisibleThread(host) { return }
+    navigate(.thread(id: threadId, postId: postId))
+  }
+
   /// hostId → 宿主（弱值，宿主已释放即 nil）。
   private func host(_ hostId: Int) -> TiebaRouteHostViewController? {
     hostsById.object(forKey: NSNumber(value: hostId))

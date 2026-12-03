@@ -176,6 +176,18 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
     focusPostIfReady()
   }
 
+  func focusLoadedPost(_ id: String, in threadId: String) -> Bool {
+    guard self.threadId == threadId, rowPosts.contains(where: { $0.id == id }) else { return false }
+    needsInitialFocus = true
+    if postId == id {
+      focusPostIfReady()
+    } else {
+      postId = id
+      publish(fresh: false)
+    }
+    return true
+  }
+
   private func focusPostIfReady() {
     guard needsInitialFocus, hasAppeared, !list.isHidden, let postId,
           let index = rowPosts.firstIndex(where: { $0.id == postId }) else { return }
@@ -564,7 +576,8 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
           if blockFilter.isContentBlocked(post.plainText) { continue }
         }
         // 内容指纹只算一次：既是模型复用判据，也是 diffable/帧高缓存的内容身份来源。
-        let fingerprint = Self.postFingerprint(post)
+        let isFocused = post.id == focusedID
+        let fingerprint = Self.postFingerprint(post) + (isFocused ? "|focused" : "")
         fingerprints[post.id] = fingerprint
         identities.append(TiebaPostRowIdentity.make(post, fingerprint: fingerprint))
         // 未变行复用：同一 id、行指纹相同、宽度与主贴工具栏未变 → 上一份模型
@@ -596,7 +609,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
           // 列表里的行抢同一个 id）。
           heroThreadId: isMain ? heroThreadId : nil,
           poll: isMain ? threadPoll : nil,
-          isFocusedReply: post.id == focusedID
+          isFocusedReply: isFocused
         ))
         kept.append(post)
       }
@@ -934,7 +947,8 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
           containerWidth: current.containerWidth,
           title: current.sourceTitle,
           heroThreadId: current.heroThreadId,
-          poll: current.poll
+          poll: current.poll,
+          isFocusedReply: current.isFocusedReply
         )
       }.value
       guard self.pageKey == key, self.rowPosts.indices.contains(index),

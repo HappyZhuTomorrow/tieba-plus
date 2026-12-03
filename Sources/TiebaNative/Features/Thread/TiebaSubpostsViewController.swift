@@ -16,6 +16,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
   private let focusID: String?
   private var didAppearForFocus = false
   private var needsInitialFocus: Bool
+  private var pendingOpenThread = false
 
   /// 父楼（pbFloor 的 floorPost；旧页 parentPostCache 的权威替代）。
   private var floorPost: TiebaThreadPost?
@@ -122,6 +123,13 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     didAppearForFocus = true
     view.layoutIfNeeded()
     focusReplyIfReady()
+    openThreadIfReady()
+  }
+
+  override func viewWillDisappear(_ animated: Bool) {
+    super.viewWillDisappear(animated)
+    didAppearForFocus = false
+    pendingOpenThread = false
   }
 
   override func viewDidLayoutSubviews() {
@@ -153,6 +161,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
         self.isLoading = false
         self.isUserRefresh = false
         self.list.endRefreshing()
+        self.openThreadIfReady()
       }
       do {
         let page: TiebaThreadFloorPage
@@ -513,20 +522,32 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     )
   }
 
-  private func openThread() {
+  @objc private func openThread() {
     guard !threadId.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
-    if let panel = navigationController as? TiebaSubpostsPanel {
-      let parentRoute = (panel.presentingViewController as? UINavigationController)?
-        .topViewController as? TiebaRouteHostViewController
-      let id = threadId
-      panel.dismiss(animated: true) {
-        if case .thread(let original, _, _, _)? = parentRoute?.route, original == id { return }
-        TiebaNavigator.shared.navigate(.thread(id: id))
+    pendingOpenThread = true
+    openThreadIfReady()
+  }
+
+  private func openThreadIfReady() {
+    guard pendingOpenThread, didAppearForFocus else { return }
+    // 从消息进来时只有子回复 spid，首包才给出它所在的父楼 pid。
+    guard (Int64(postId) ?? 0) > 0 else {
+      if !isLoading {
+        pendingOpenThread = false
+        pill.showResult(success: false, text: "暂时无法定位这一楼，请下拉重试")
       }
       return
     }
-    TiebaNavigator.shared.navigate(.thread(id: threadId))
+    pendingOpenThread = false
+    let open = { [threadId, postId] in
+      TiebaNavigator.shared.openThreadFromSubposts(threadId: threadId, postId: postId)
+    }
+    if let panel = navigationController as? TiebaSubpostsPanel {
+      panel.dismiss(animated: true, completion: open)
+    } else {
+      open()
+    }
   }
 
   // MARK: - 顶栏
@@ -536,12 +557,11 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     let item = UIBarButtonItem(
       image: UIImage(systemName: "doc.text"),
       style: .plain,
-      target: nil,
-      action: nil
+      target: self,
+      action: #selector(openThread)
     )
     item.accessibilityLabel = "打开原帖"
-    item.accessibilityHint = "返回帖子详情上下文"
-    item.primaryAction = UIAction { [weak self] _ in self?.openThread() }
+    item.accessibilityHint = "在原帖中定位到这一楼"
     item.tintColor = TiebaChromeTheme.current.navTint
     return [item]
   }

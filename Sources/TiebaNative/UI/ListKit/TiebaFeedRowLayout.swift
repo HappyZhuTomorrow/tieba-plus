@@ -712,16 +712,21 @@ nonisolated enum TiebaFeedRowLayout {
       let y = nextChildY() + 2 // actionRow.marginTop: 2（叠加 contentCol gap）
       actionRowFrame = CGRect(x: contentX, y: y, width: contentW, height: hitHeight)
       let buttonWidth = contentW / 3
-      let textWidths = [blocks.replyWidth, blocks.shareWidth, blocks.likeWidth]
-      for i in 0..<3 {
+      // 布局数组沿用页面的动作编号（回复 0、分享 1、点赞 2），每个按钮单独指定显示列。
+      let buttons = [
+        (column: 1, textWidth: blocks.replyWidth),
+        (column: 0, textWidth: blocks.shareWidth),
+        (column: 2, textWidth: blocks.likeWidth),
+      ]
+      for (column, textWidth) in buttons {
         let button = CGRect(
-          x: contentX + buttonWidth * CGFloat(i),
+          x: contentX + buttonWidth * CGFloat(column),
           y: y,
           width: buttonWidth,
           height: hitHeight
         )
         actionButtonFrames.append(button)
-        let pairWidth = actionIconSize + actionIconGap + textWidths[i]
+        let pairWidth = actionIconSize + actionIconGap + textWidth
         let startX = button.minX + (button.width - pairWidth) / 2
         actionIconFrames.append(CGRect(
           x: startX,
@@ -732,7 +737,7 @@ nonisolated enum TiebaFeedRowLayout {
         actionLabelFrames.append(CGRect(
           x: startX + actionIconSize + actionIconGap,
           y: button.midY - actionHeight / 2,
-          width: textWidths[i],
+          width: textWidth,
           height: actionHeight
         ))
       }

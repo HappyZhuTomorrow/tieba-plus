@@ -175,7 +175,10 @@ extension TiebaFeedRowView {
   ) {
     guard model.showsActions else { return }
     let count = min(plan.actionButtonFrames.count, min(actionItems.count, 3))
-    for index in 0..<count where actionItems[index].isHidden == false {
+    let readingOrder = (0..<count).sorted {
+      plan.actionButtonFrames[$0].minX < plan.actionButtonFrames[$1].minX
+    }
+    for index in readingOrder where actionItems[index].isHidden == false {
       guard let element = makeTapAccessibilityElement(
         label: actionAccessibilityLabel(index: index, model: model),
         frame: plan.actionButtonFrames[index],

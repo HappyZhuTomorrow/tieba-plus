@@ -1,7 +1,7 @@
 name: Build iOS Unsigned IPA
 
 # 一次编译出一个未签名真机 IPA（Artifact + 打 tag 时发布 Release）：
-#   TiebaLite-<版本>.ipa  最低 iOS 17；同一份二进制在 iOS 26+ 上运行时吃满液态玻璃等全部特性
+#   TiebaNext-<版本>-unsigned.ipa  最低 iOS 17；同一份二进制在 iOS 26+ 上运行时吃满液态玻璃等全部特性
 #                        （26 专属能力全走 #available 分支，17/18 上自动退回该系统年代的材质）。
 # 未签名（ad-hoc 签名）真机 IPA，供 SideStore / AltStore 重签侧载。
 # 纯 Swift + Bazel：无 Node / npm / Metro / CocoaPods，也不需要任何 Apple 账号或 secret。
@@ -173,12 +173,11 @@ jobs:
         env:
           PACKAGE_REF: ${{ inputs.tag_name || github.ref_name }}
         run: |
-          # 文件名：填了 tag 就用 tag 作版本号（v2.2.0-plus.3 → TiebaPlus-v2.2.0-plus.3-unsigned.ipa），没填按 commit 命名。
-          tag="$PACKAGE_REF"
-          case "$tag" in
-            v*) base="TiebaPlus-$tag-unsigned" ;;
-            *)  base="TiebaPlus-unsigned-$(echo "${GITHUB_SHA}" | cut -c1-7)" ;;
+          case "$PACKAGE_REF" in
+            v*) version="$PACKAGE_REF" ;;
+            *)  version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' TiebaLite/Info.plist)" ;;
           esac
+          base="TiebaNext-${version}-unsigned"
           echo "IPA_NAME=${base}.ipa" >> "$GITHUB_ENV"
           mkdir -p build/Payload
           unzip -q bazel-bin/AppStripped.ipa -d build

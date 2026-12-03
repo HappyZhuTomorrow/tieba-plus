@@ -3,8 +3,7 @@
 //
 // 数据源：GitHub Releases 的 latest API（唯一来源）。限流/网络失败直接抛错，
 // 不做 atom feed 兜底（2026-09-13 审查：手写 XML/正则/HTML 反转义的降级链与
-// "拒绝一切兜底"冲突，已删）。地址是本应用的 toamdou/TiebaLite-IOS ——
-// 与本应用（RN-Swift）的仓库不同名，是既有事实，不要改。
+// "拒绝一切兜底"冲突，已删）。
 //
 // 安全约束（发请求前一律校验，与 JS assertAllowedReleaseUrl 同义）：
 // 只允许 https；host 必须命中白名单（GitHub）——白名单之外的 host 一律拒绝
@@ -60,11 +59,12 @@ enum TiebaUpdateStatus: String, Sendable {
 // MARK: - 数据源
 
 enum TiebaReleaseAPI {
+  static let repository = "HappyZhuTomorrow/tieba-plus"
+  static let repositoryURL = "https://github.com/\(repository)"
   /// 仓库 Releases API（latest，唯一数据源）
-  static let latestAPI = "https://api.github.com/repos/linzifeng07/tieba-plus/releases/latest"
-  /// 仓库 Releases 页面：关于页「在浏览器中打开 Release 页面」行的静态目标
-  /// （release 为空时才会用到，服务内部不再回落）。
-  static let releasesPage = "https://github.com/linzifeng07/tieba-plus/releases"
+  static let latestAPI = "https://api.github.com/repos/\(repository)/releases/latest"
+  /// 尚未取得具体版本时，关于页打开仓库的 Releases 列表。
+  static let releasesPage = "\(repositoryURL)/releases"
 
   private static let allowedHosts: Set<String> = ["api.github.com", "github.com", "www.github.com"]
   /// APP_VERSION（src/constants/app.ts）同值：读不到构建版本时的回落常量。
@@ -119,6 +119,9 @@ enum TiebaReleaseAPI {
     var request = URLRequest(url: url)
     request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
     let (data, response) = try await send(request)
+    if response.statusCode == 404 {
+      throw TiebaUpdateError(message: "未找到可用的正式版 Release")
+    }
     guard (200...299).contains(response.statusCode) else {
       throw TiebaUpdateError(message: "GitHub 返回 \(response.statusCode)")
     }

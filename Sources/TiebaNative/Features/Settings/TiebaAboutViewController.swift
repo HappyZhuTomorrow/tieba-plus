@@ -4,12 +4,11 @@
 // 本类里（无 JS、无 Expo）。页面结构走 TiebaFormListView，
 // 这里直接挂**纯视图本体**，连那层 Expo 适配器都不需要。
 //
-// 布局与文案逐字对齐旧页面：
+// 页面布局：
 //   区块 1：hero 行（打包图 AboutIcon.png + 应用名 + Version x）
 //   区块 2「更新」：检查更新按钮 / 结果文字行（发现新版本… | 已是最新版本）/
-//                  失败文字行（检查失败：…）/ 条件出现的 Release 页面按钮
-//   区块 3「仓库与致谢」：5 个仓库按钮
-// 两段 footer 文案与 5 个按钮的标题/图标/URL 全部照搬（见下方常量）。
+//                  失败文字行（检查失败：…）/ Release 页面按钮
+//   区块 3「仓库与致谢」：本应用仓库与上游项目链接
 //
 // 行为对齐：
 //   - 触觉：每次按钮动作前 hapticForScene('press')（检查更新 / 仓库 / 打开 Release）；
@@ -23,16 +22,15 @@
 import UIKit
 
 final class TiebaAboutViewController: UIViewController {
-  // 仓库链：Tieba Plus（二次修改）← iOS 原版（toamdou/TiebaLite-IOS）← Kotlin 版（fork）← Kotlin 原版
-  private static let repoApp = "https://github.com/linzifeng07/tieba-plus"
+  private static let repoTiebaPlusUpstream = "https://github.com/linzifeng07/tieba-plus"
   private static let repoUpstream = "https://github.com/toamdou/TiebaLite-IOS"
   private static let repoKotlinFork = "https://github.com/zcc10086/TiebaLite"
   private static let repoKotlinOriginal = "https://github.com/HuanCheng65/TiebaLite"
   private static let repoAiotieba = "https://github.com/Starry-OvO/aiotieba"
   private static let repoTbclient = "https://github.com/n0099/tbclient.protobuf"
 
-  private static let updateFooter = "更新源为 GitHub 仓库（linzifeng07/tieba-plus）的 Releases。可在「设置 → 通用 → 自动检测更新」开启启动时自动检查。"
-  private static let reposFooter = "Tieba Plus 基于 toamdou/TiebaLite-IOS 二次修改开发并沿用 GPL-3.0 协议开源；上游 Kotlin 版（zcc10086/TiebaLite）fork 自 Kotlin 原版（HuanCheng65/TiebaLite）；协议字段定义参考 aiotieba 项目与 n0099/tbclient.protobuf（贴吧客户端 protobuf 定义合集）。"
+  private static let updateFooter = "更新源为 GitHub 仓库（\(TiebaReleaseAPI.repository)）的 Releases。可在「设置 → 通用 → 自动检测更新」开启启动时自动检查。"
+  private static let reposFooter = "Tieba Next 基于 linzifeng07/tieba-plus 开发，沿用 GPL-3.0 协议。iOS 原版来自 toamdou/TiebaLite-IOS。上游 Kotlin 版（zcc10086/TiebaLite）fork 自 Kotlin 原版（HuanCheng65/TiebaLite）；协议字段定义参考 aiotieba 项目与 n0099/tbclient.protobuf（贴吧客户端 protobuf 定义合集）。"
 
   private let service = TiebaUpdateService.shared
   private let form = TiebaFormListView(frame: .zero)
@@ -148,17 +146,16 @@ final class TiebaAboutViewController: UIViewController {
         textStyle: "footnote"
       ))
     }
-    if release != nil {
-      updateRows.append(TiebaFormRow(
-        id: "openRelease",
-        kind: .button,
-        title: "在浏览器中打开 Release 页面",
-        icon: "safari"
-      ))
-    }
+    updateRows.append(TiebaFormRow(
+      id: "openRelease",
+      kind: .button,
+      title: "在浏览器中打开 Release 页面",
+      icon: "safari"
+    ))
 
     let repoButtons: [(id: String, title: String, icon: String)] = [
-      ("repoApp", "本应用 · linzifeng07/tieba-plus", "iphone"),
+      ("repoApp", "本应用 · \(TiebaReleaseAPI.repository)", "iphone"),
+      ("repoTiebaPlusUpstream", "致谢 · linzifeng07/tieba-plus", "arrow.triangle.branch"),
       ("repoUpstream", "iOS 原版 · toamdou/TiebaLite-IOS", "arrow.triangle.branch"),
       ("repoKotlinFork", "Kotlin 版 · zcc10086/TiebaLite", "arrow.triangle.branch"),
       ("repoKotlinOriginal", "Kotlin 原版 · HuanCheng65/TiebaLite", "crown.fill"),
@@ -172,7 +169,7 @@ final class TiebaAboutViewController: UIViewController {
           TiebaFormRow(
             id: "hero",
             kind: .hero,
-            title: "Tieba Plus",
+            title: "Tieba Next",
             subtitle: "Version \(TiebaReleaseAPI.currentVersion())",
             textStyle: "title",
             // 随包分发的松散图（原读 expo.icon 里的源图，而 .icon 文档只被 actool 编进
@@ -212,7 +209,9 @@ final class TiebaAboutViewController: UIViewController {
       // 原：openRelease(release?.url || RELEASES_PAGE_URL)，强制系统浏览器。
       TiebaLinkOpener.openExternal(service.release?.url ?? TiebaReleaseAPI.releasesPage)
     case "repoApp":
-      openRepo(Self.repoApp)
+      openRepo(TiebaReleaseAPI.repositoryURL)
+    case "repoTiebaPlusUpstream":
+      openRepo(Self.repoTiebaPlusUpstream)
     case "repoUpstream":
       openRepo(Self.repoUpstream)
     case "repoKotlinFork":

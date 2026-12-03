@@ -6,7 +6,6 @@ workflows:
     environment:
       xcode: latest
       vars:
-        RELEASE_TAG: "v2.2.0-plus.8"
         CONFIGURATION: "Release"
     cache:
       cache_paths:
@@ -99,13 +98,8 @@ workflows:
       - name: Package & verify iOS 27.1+ SDK IPA
         script: |
           set -euo pipefail
-          tag="${CM_TAG:-${RELEASE_TAG:-}}"
-          if [ -n "$tag" ]; then
-            base="TiebaPlus-${tag}-unsigned"
-          else
-            short_sha="$(git rev-parse --short=7 HEAD)"
-            base="TiebaPlus-unsigned-${short_sha}"
-          fi
+          version="${CM_TAG:-${RELEASE_TAG:-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' TiebaLite/Info.plist)}}"
+          base="TiebaNext-${version}-unsigned"
           ipa_path="build/${base}.ipa"
           rm -rf build
           mkdir -p build/Payload

@@ -347,7 +347,7 @@ final class TiebaMyViewController: UIViewController, TiebaTabReselectable {
           TiebaFormRow(
             id: "about",
             kind: .link,
-            title: "关于 贴吧Lite",
+            title: "关于 Tieba Next",
             icon: "info.circle",
             iconTint: TiebaFormColor.resolve("#5AC8FA")
           ),

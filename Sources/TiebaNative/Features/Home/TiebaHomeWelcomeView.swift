@@ -100,7 +100,7 @@ final class TiebaHomeWelcomeView: UIView {
       emblemLabel.centerYAnchor.constraint(equalTo: emblem.centerYAnchor),
     ])
 
-    brandLabel.text = "贴吧 LITE"
+    brandLabel.text = "Tieba Next"
     brandLabel.numberOfLines = 1
     brandRow.axis = .horizontal
     brandRow.alignment = .center

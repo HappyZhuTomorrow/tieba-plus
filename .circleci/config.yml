@@ -6,7 +6,6 @@ jobs:
       xcode: "27.2.0"
     resource_class: m4pro.medium
     environment:
-      RELEASE_TAG: "v2.2.0-plus.8"
       CONFIGURATION: "Release"
     steps:
       - checkout
@@ -113,13 +112,8 @@ jobs:
           name: Package & verify iOS 27.1+ SDK portable IPA
           command: |
             set -euo pipefail
-            tag="${CIRCLE_TAG:-${RELEASE_TAG:-}}"
-            if [ -n "$tag" ]; then
-              base="TiebaPlus-${tag}-unsigned"
-            else
-              short_sha="$(git rev-parse --short=7 HEAD)"
-              base="TiebaPlus-unsigned-${short_sha}"
-            fi
+            version="${CIRCLE_TAG:-${RELEASE_TAG:-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' TiebaLite/Info.plist)}}"
+            base="TiebaNext-${version}-unsigned"
             rm -rf build dist_ipa
             mkdir -p build/Payload dist_ipa
             unzip -q bazel-bin/AppStripped.ipa -d build

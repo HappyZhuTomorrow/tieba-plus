@@ -1,10 +1,10 @@
 <div align="center">
 
-# Tieba Plus
+# Tieba Next
 
 **基于 [TiebaLite-IOS](https://github.com/toamdou/TiebaLite-IOS) 二次开发的第三方百度贴吧 iOS 客户端** ；最低 iOS 17
 
-[![Build iOS Unsigned IPA](https://github.com/linzifeng07/tieba-plus/actions/workflows/build-ipa.yml/badge.svg)](https://github.com/linzifeng07/tieba-plus/actions/workflows/build-ipa.yml)
+[![Build iOS Unsigned IPA](https://github.com/HappyZhuTomorrow/tieba-plus/actions/workflows/build-ipa.yml/badge.svg)](https://github.com/HappyZhuTomorrow/tieba-plus/actions/workflows/build-ipa.yml)
 ![Base Version](https://img.shields.io/badge/base-TiebaLite%202.2.0-208AEF)
 ![Platform](https://img.shields.io/badge/platform-iOS%2017%2B-208AEF)
 ![License](https://img.shields.io/badge/License-GPLv3-blue.svg)
@@ -20,7 +20,7 @@
 ---
 
 > **二次修改声明（GPL-3.0）**
-> 本项目 Fork 自 [`toamdou/TiebaLite-IOS`](https://github.com/toamdou/TiebaLite-IOS)（原版 v2.2.0），在保留原项目结构与 **GNU GPL-3.0** 开源协议的前提下，进行了功能扩展与缺陷修复（最近修改日期：2026-11-30）。本项目为独立维护的二创修改版本，如遇到二创相关问题请在本仓库提交 Issue，勿打扰上游原作者。
+> 本项目 Fork 自 [`linzifeng07/tieba-plus`](https://github.com/linzifeng07/tieba-plus)，iOS 原版来自 [`toamdou/TiebaLite-IOS`](https://github.com/toamdou/TiebaLite-IOS)（原版 v2.2.0），在保留原项目结构与 **GNU GPL-3.0** 开源协议的前提下，进行了功能扩展与缺陷修复（最近修改日期：2026-12-03）。本项目为独立维护的二创修改版本，如遇到二创相关问题请在本仓库提交 Issue，勿打扰上游原作者。
 
 ---
 
@@ -95,7 +95,7 @@ Signing/                    设备签名描述文件（内容不入库，CI 现�
 
 ## 📱 安装（SideStore / AltStore）
 
-从本仓库 [Releases](https://github.com/linzifeng07/tieba-plus/releases) 或 GitHub Actions 下载**未签名 IPA**，通过 SideStore / AltStore 使用自己的 Apple ID 重签侧载安装。
+从本仓库 [Releases](https://github.com/HappyZhuTomorrow/tieba-plus/releases) 或 GitHub Actions 下载**未签名 IPA**，通过 SideStore / AltStore 使用自己的 Apple ID 重签侧载安装。
 
 ---
 
@@ -103,6 +103,7 @@ Signing/                    设备签名描述文件（内容不入库，CI 现�
 
 本项目基于以下优秀开源项目，特此致谢：
 
+- [linzifeng07/tieba-plus](https://github.com/linzifeng07/tieba-plus) — 本项目的直接上游
 - [toamdou/TiebaLite-IOS](https://github.com/toamdou/TiebaLite-IOS) — 纯原生 Swift/UIKit iOS 版上游原项目
 - [HuanCheng65/TiebaLite](https://github.com/HuanCheng65/TiebaLite) — Kotlin 原版
 - [zzc10086/TiebaLite](https://github.com/zzc10086/TiebaLite) — Kotlin 版 fork

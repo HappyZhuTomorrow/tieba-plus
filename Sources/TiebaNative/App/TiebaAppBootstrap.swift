@@ -95,7 +95,7 @@ public final class TiebaAppBootstrap {
   #if DEBUG
   /// 无头验证入口（仅 DEBUG）：`simctl launch <udid> <bundle> -TiebaRoute forum/iphone`
   /// 直接走 navigator 的深链解析，绕过 `simctl openurl` 在 iOS 26 上弹出的
-  /// "在 TiebaLite 中打开？"系统确认框（无头模拟器里没人能点它）。
+  /// "在 Tieba Next 中打开？"系统确认框（无头模拟器里没人能点它）。
   ///
   /// 延迟 1.5s：等 splash 收起、根控制器完成首次布局，否则压栈会被随后的
   /// selectTab/popToRoot 顶掉。参数值就是深链 host+path（不含 scheme），

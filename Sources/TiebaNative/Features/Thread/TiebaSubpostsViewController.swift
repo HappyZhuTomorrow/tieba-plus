@@ -8,10 +8,10 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
   var screenRightBarItems: [UIBarButtonItem]? { openThreadBarItem() }
 
   private let threadId: String
-  private let postId: String
-  private let forumId: String
-  private let threadAuthorId: String
-  private let forumName: String
+  private var postId: String
+  private var forumId: String
+  private var threadAuthorId: String
+  private var forumName: String
   private let threadTitle: String
   private let focusID: String?
   private var didAppearForFocus = false
@@ -136,7 +136,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
       list.endRefreshing()
       return
     }
-    guard !threadId.isEmpty, !postId.isEmpty else {
+    guard !threadId.isEmpty, !postId.isEmpty || focusID != nil else {
       list.endRefreshing()
       showState(.error("缺少帖子或楼层 ID"))
       return
@@ -147,7 +147,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     if rowPosts.isEmpty {
       showState(.loading)
     }
-    let target = needsInitialFocus ? focusID : nil
+    let target = needsInitialFocus || postId.isEmpty ? focusID : nil
     Task { @MainActor in
       defer {
         self.isLoading = false
@@ -157,7 +157,10 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
       do {
         let page: TiebaThreadFloorPage
         // spid 让服务端直接返回目标回复所在页。回复已删除或定位请求失败时仍可阅读整楼。
-        if let target, let located = try? await TiebaThreadAPI.floor(
+        if self.postId.isEmpty {
+          page = try await TiebaThreadAPI.floor(
+            threadId: self.threadId, postId: "", forumId: self.forumId, page: 1, focusID: target)
+        } else if let target, let located = try? await TiebaThreadAPI.floor(
           threadId: self.threadId, postId: self.postId, forumId: self.forumId, page: 1, focusID: target
         ), located.subPosts.contains(where: { $0.id == target }) {
           page = located
@@ -165,11 +168,10 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
           page = try await TiebaThreadAPI.floor(
             threadId: self.threadId, postId: self.postId, forumId: self.forumId, page: 1
           )
-          if let target, generation == self.loadGeneration,
-             !page.subPosts.contains(where: { $0.id == target }) {
-            self.needsInitialFocus = false
-            self.pill.showResult(success: false, text: "这条回复暂时无法定位")
-          }
+        }
+        if let target, generation == self.loadGeneration, !page.subPosts.contains(where: { $0.id == target }) {
+          self.needsInitialFocus = false
+          self.pill.showResult(success: false, text: "这条回复暂时无法定位")
         }
         self.apply(page, replacing: true, generation: generation)
         if generation == self.loadGeneration, self.isUserRefresh {
@@ -219,6 +221,10 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     guard generation == loadGeneration else { return }
     if replacing {
       floorPost = page.floorPost
+      if let id = floorPost?.id, (Int64(id) ?? 0) > 0 { postId = id }
+      if forumId.isEmpty { forumId = page.forumId }
+      if forumName.isEmpty { forumName = page.forumName }
+      if threadAuthorId.isEmpty { threadAuthorId = page.threadAuthorId }
       subPosts = page.subPosts
       if displayFloor.isEmpty, let floor = page.floorPost?.floor, floor > 0 {
         displayFloor = String(floor)
@@ -331,7 +337,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     let centerY = (view.safeAreaInsets.top + list.bounds.height - view.safeAreaInsets.bottom - 72) / 2
     guard centerY > 0 else { return false }
     needsInitialFocus = false
-    let centered = list.centerItem(at: index, viewportMidY: centerY)
+    let centered = list.centerItem(at: index, viewportMidY: centerY, animated: !UIAccessibility.isReduceMotionEnabled)
     needsInitialFocus = !centered
     return centered
   }

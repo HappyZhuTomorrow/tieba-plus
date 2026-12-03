@@ -179,7 +179,7 @@ final class TiebaUserProfileViewController: UIViewController, TiebaNativeScreen 
         page = targetPage
       }
       hasMore = result.hasMore
-      rowItems = result.items
+      if reset { rowItems = result.items } else { rowItems.append(contentsOf: result.items) }
       // 吧头像补齐（userPost 不下发吧头像）：命中先写回行，未命中异步拉取后重推。
       if tab != "forums" {
         fillCachedForumAvatars()
@@ -231,7 +231,8 @@ final class TiebaUserProfileViewController: UIViewController, TiebaNativeScreen 
       let prepared = result.rows.map { row -> [String: Any] in
         var next = row
         next["kind"] = TiebaKindRowKind.feed.rawValue
-        next["timeType"] = "create"
+        next["timeType"] = tab == "replies" ? "last" : "create"
+        if tab == "replies" { next["timeValue"] = row["createTime"] }
         next["showForumPill"] = true
         // 正文列与头像左对齐（与动态流/搜索同一档；偏好 cardContentFlush 是总开关）
         next["flushContent"] = true
@@ -246,7 +247,8 @@ final class TiebaUserProfileViewController: UIViewController, TiebaNativeScreen 
   }
 
   private func rowKey(_ row: [String: Any]) -> String {
-    "\(TiebaSimpleRowParser.string(row["threadId"]) ?? "")-\(TiebaSimpleRowParser.string(row["firstPostId"]) ?? "")"
+    if activeTab == "replies", let id = TiebaSimpleRowParser.nonEmpty(row["id"]) { return id }
+    return "\(TiebaSimpleRowParser.string(row["threadId"]) ?? "")-\(TiebaSimpleRowParser.string(row["firstPostId"]) ?? "")"
   }
 
   /// 吧头像补齐：userPost 接口不下发吧头像（行内 `forumAvatar` 恒空），与浏览记录 /
@@ -588,7 +590,7 @@ final class TiebaUserProfileViewController: UIViewController, TiebaNativeScreen 
       }
     case "quote":
       // 转发引用卡 → 原帖；老数据缺 tid 退回整卡进帖。
-      if let quoteId = TiebaFeedRowInteraction.quotedThreadId(in: row) {
+      if activeTab != "replies", let quoteId = TiebaFeedRowInteraction.quotedThreadId(in: row) {
         TiebaSceneHaptics.fire("press")
         TiebaNavigator.shared.navigate(.thread(id: quoteId), from: list.cardSource(at: index))
       } else {
@@ -603,7 +605,14 @@ final class TiebaUserProfileViewController: UIViewController, TiebaNativeScreen 
     let id = TiebaSimpleRowParser.string(row["threadId"]) ?? ""
     guard !id.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
-    TiebaNavigator.shared.navigate(.thread(id: id), from: list.cardSource(at: index))
+    let pid = activeTab == "replies" ? TiebaSimpleRowParser.nonEmpty(row["postId"]) : nil
+    let nested = TiebaSimpleRowParser.bool(row["isSubpost"]) == true
+    let origin = row["originThreadInfo"] as? [String: Any]
+    let route = TiebaRoute.replyDestination(
+      threadId: id, postId: nested ? nil : pid, subpostId: nested ? pid : nil,
+      title: TiebaSimpleRowParser.string(origin?["title"]) ?? ""
+    )
+    TiebaNavigator.shared.navigate(route, from: list.cardSource(at: index))
   }
 
   private func openForum(_ name: String) {

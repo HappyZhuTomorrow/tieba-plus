@@ -250,8 +250,43 @@ enum TiebaProfileAPI {
     }
     guard response.hasData else { throw TiebaForumAPIError.invalidResponse }
     let list = response.data.postList
-    let rows = list.compactMap { postRow($0, uid: uid, detail: detail) }
+    let rows = list.flatMap { raw -> [[String: Any]] in
+      guard let base = postRow(raw, uid: uid, detail: detail) else { return [] }
+      if isThread { return [base] }
+      guard raw.threadID != 0 else { return [] }
+      // userpost 按原帖分组；组内每项才是一条回复，带自己的 pid、正文和时间。
+      let replies = raw.content.isEmpty ? [Tieba_PostInfoContent()] : raw.content
+      return replies.enumerated().map { index, reply in
+        var row = base
+        let title = raw.title.hasPrefix("回复：") ? String(raw.title.dropFirst(3)) : raw.title
+        let preview = !title.isEmpty ? title : raw.contentThread
+        row["originThreadInfo"] = ["threadId": String(raw.threadID), "title": preview.isEmpty ? "原帖" : preview]
+        row["isShareThread"] = true
+        let body = reply.postContent.map(replyFragment).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        row["title"] = ""
+        row["abstract"] = body.isEmpty ? "回复内容暂不可见" : body
+        row["mediaList"] = []
+        row["id"] = reply.postID == 0 ? "\(raw.threadID)-\(reply.createTime)-\(index)" : String(reply.postID)
+        row["postId"] = reply.postID == 0 ? "" : String(reply.postID)
+        row["isSubpost"] = reply.postType == 1
+        if reply.createTime > 0 { row["createTime"] = TiebaViewModelMapper.toMillis(Double(reply.createTime)) }
+        return row
+      }
+    }
     return (rows, list.count >= postPageSize)
+  }
+
+  private static func replyFragment(_ fragment: Tieba_Abstract) -> String {
+    if !fragment.text.isEmpty { return fragment.text }
+    switch fragment.type {
+    case 1: return fragment.link
+    case 2: return "[表情]"
+    case 3: return "[图片]"
+    case 4: return fragment.un.isEmpty ? "" : TiebaViewModelMapper.atDisplayText(fragment.un)
+    case 5: return "[视频]"
+    case 10: return "[语音]"
+    default: return ""
+    }
   }
 
   /// 单条用户内容 → 信息流行字典。直读生成类型（不再走 jsonUTF8Data →

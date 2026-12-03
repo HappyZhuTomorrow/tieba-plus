@@ -62,6 +62,7 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
   private var activeColumnCount = 1
   private var isLoading = false
   private var isUserRefresh = false
+  var shouldRestoreRefreshTop = false
   private var hasLoadedOnce = false
   /// 上次成功拉列表所属的签到自然日：跨天后即使本页一直活着也要重拉（见
   /// TiebaFollowedForums.today —— 勾号与"全部已签到"都按天失效）。
@@ -757,7 +758,7 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
     layout.minimumLineSpacing = listLineSpacing
     layout.minimumInteritemSpacing = 4
     layout.sectionInset = UIEdgeInsets(
-      top: TiebaListAppearance.isFlat ? 0 : 8,
+      top: TiebaListAppearance.isFlat ? 8 : 16,
       left: listHorizontalInset,
       bottom: 24,
       right: listHorizontalInset
@@ -841,8 +842,9 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
     lastListWindowOrigin = origin
     let safeLeft = view.safeAreaInsets.left
     let safeRight = view.safeAreaInsets.right
+    // 首行间距由 sectionInset 提供。刷新控件临时撑开的顶部 inset 交给 UIKit 收回。
     let desiredInset = UIEdgeInsets(
-      top: 8,
+      top: collectionView.contentInset.top,
       left: safeLeft,
       bottom: view.safeAreaInsets.bottom + 20,
       right: safeRight
@@ -873,7 +875,7 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
     let interitemSpacing: CGFloat = isGrid ? 10 : 4
     let lineSpacing: CGFloat = isGrid ? 10 : listLineSpacing
     let sectionInset = UIEdgeInsets(
-      top: (isGrid || !TiebaListAppearance.isFlat) ? 8 : 0,
+      top: (isGrid || !TiebaListAppearance.isFlat) ? 16 : 8,
       left: horizontalInset,
       bottom: 24,
       right: horizontalInset
@@ -955,11 +957,10 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
   /// force = 用户主动刷新/签到后：跳过原生缓存直连服务端。
   private func loadFollowedForums(force: Bool = false) {
     guard !isLoading else {
-      refreshControl.endRefreshing()
       return
     }
     guard isLoggedIn else {
-      refreshControl.endRefreshing()
+      finishForumRefresh()
       forums = []
       showState(compactLoginState)
       return
@@ -970,7 +971,7 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
       defer {
         isLoading = false
         isUserRefresh = false
-        refreshControl.endRefreshing()
+        finishForumRefresh()
       }
       do {
         let list = try await TiebaFollowedForums.fetchAll(force: force)
@@ -1316,8 +1317,25 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable {
   @objc private func handleRefreshControl() {
     TiebaSceneHaptics.fire("press")
     isUserRefresh = true
+    shouldRestoreRefreshTop = true
     loadFollowedForums(force: true)
     loadRecentForums()
+  }
+
+  private func finishForumRefresh() {
+    guard refreshControl.isRefreshing else { return }
+    UIView.performWithoutAnimation {
+      refreshControl.endRefreshing()
+      collectionView.layoutIfNeeded()
+      restoreForumTopIfReady()
+    }
+  }
+
+  func restoreForumTopIfReady() {
+    guard shouldRestoreRefreshTop, !refreshControl.isRefreshing,
+          !collectionView.isDragging, !collectionView.isDecelerating else { return }
+    shouldRestoreRefreshTop = false
+    TiebaExploreRefreshAnchor.lock(collectionView)
   }
 
   private func confirmUnfollow(_ forum: TiebaForumInfo) {

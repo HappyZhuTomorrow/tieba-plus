@@ -65,6 +65,15 @@ public enum TiebaRoute: Equatable, Hashable, Sendable {
   case editProfile
   case blockSettings
 
+  static func replyDestination(threadId: String, postId: String?, subpostId: String?, title: String = "") -> Self {
+    let floor = postId.flatMap { (Int64($0) ?? 0) > 0 ? $0 : nil }
+    if let subpostId, (Int64(subpostId) ?? 0) > 0 {
+      return .subposts(threadId: threadId, postId: floor ?? "", forumId: "", floor: nil,
+                       threadAuthorId: "", forumName: "", threadTitle: title, focusID: subpostId)
+    }
+    return .thread(id: threadId, postId: floor)
+  }
+
   public var name: String {
     switch self {
     case .notFound: return "+not-found"

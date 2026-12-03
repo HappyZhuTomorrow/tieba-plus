@@ -172,6 +172,9 @@ struct TiebaThreadPage: Sendable {
 
 /// 楼中楼一页：floorPost = 目标楼层本体（nil = 服务端未下发）。
 struct TiebaThreadFloorPage: Sendable {
+  var forumId = ""
+  var forumName = ""
+  var threadAuthorId = ""
   var floorPost: TiebaThreadPost?
   var subPosts: [TiebaThreadPost] = []
   var current = 1
@@ -430,8 +433,12 @@ enum TiebaThreadAPI {
       var request = Tieba_PbPage_PbPageRequestData()
       request.common = common
       request.kz = Int64(threadId) ?? 0
-      if let postId, let pid = Int64(postId) { request.pid = pid }
-      request.pn = Int32(page)
+      if let postId, let pid = Int64(postId), pid > 0 {
+        request.pid = pid
+        request.isJumpfloor = 1
+      } else {
+        request.pn = Int32(page)
+      }
       // r = 排序档位（热门 2 / 正序 0 / 倒序 1），服务端自己在 pb_sort_info 里列的
       // 就是这三档（实测：热门档回的是按热度重排、不带楼层的列表）。
       request.r = Int32(sort.rawValue)
@@ -483,7 +490,9 @@ enum TiebaThreadAPI {
     page: Int,
     focusID: String? = nil
   ) async throws -> TiebaThreadFloorPage {
-    guard !threadId.isEmpty, !postId.isEmpty else { throw TiebaForumAPIError.invalidURL }
+    guard !threadId.isEmpty, !postId.isEmpty || (Int64(focusID ?? "") ?? 0) > 0 else {
+      throw TiebaForumAPIError.invalidURL
+    }
     let data = try await TiebaForumAPI.protoPost(path: "/c/f/pb/floor", cmd: "302002&format=protobuf") { common in
       var request = Tieba_PbFloor_PbFloorRequestData()
       request.common = common
@@ -615,6 +624,9 @@ enum TiebaThreadAPI {
     page: Int
   ) -> TiebaThreadFloorPage {
     var result = TiebaThreadFloorPage()
+    if data.forum.id > 0 { result.forumId = String(data.forum.id) }
+    result.forumName = data.forum.name
+    if data.thread.authorID > 0 { result.threadAuthorId = String(data.thread.authorID) }
     // 楼层本体：用户表不随本响应下发（与 JS mapProtoPosts([data.post]) 同路径，
     // author 只从内嵌对象取）。
     if data.hasPost, data.post.id != 0 || !data.post.content.isEmpty {

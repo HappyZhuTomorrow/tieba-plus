@@ -19,6 +19,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
   /// 进帖定位锚点（回复 pid）。带锚点取页失败时会清空重试一次（见 reload），
   /// 所以是 var。
   private var postId: String?
+  private var needsInitialFocus: Bool
   private let fromFavorites: Bool
   let knownSnapshot: TiebaThreadSnapshot?
   /// 右上角吧名栏的构建缓存：每次 apply/loadMore 都走 syncNativeScreenChrome →
@@ -77,7 +78,8 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
     self.threadId = threadId
     // 快照只在首帧消费一次（一次性交付）：未命中/深链进来都返回 nil。
     self.knownSnapshot = TiebaThreadSnapshots.consume(id: threadId)
-    self.postId = postId.flatMap { $0.isEmpty ? nil : $0 }
+    self.postId = postId.flatMap { (Int64($0) ?? 0) > 0 ? $0 : nil }
+    self.needsInitialFocus = self.postId != nil
     self.fromFavorites = fromFavorites
     let collectSeeLz = TiebaPreferenceSnapshot.bool("collectSeeLz", default: true)
     let collectDescSort = TiebaPreferenceSnapshot.bool("collectDescSort", default: false)
@@ -89,7 +91,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
         TiebaPreferences.string("defaultPostSort", allowed: ["2", "0", "1"], default: "2")
       ) ?? TiebaThreadSort.hot.rawValue
     ) ?? .hot
-    self.sort = (fromFavorites && collectDescSort) ? .desc : defaultPostSort
+    self.sort = self.postId != nil ? .asc : ((fromFavorites && collectDescSort) ? .desc : defaultPostSort)
     self.isCollected = fromFavorites
     super.init(nibName: nil, bundle: nil)
   }
@@ -166,6 +168,22 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
     // Hero 返回/首次落位完成后，浮条再做 10pt 的短浮入；它只动 chrome，
     // 不抢主贴卡目标几何，也不会与导航转场同时抢第一帧。
     floatingBar.playEntranceIfNeeded()
+    focusPostIfReady()
+  }
+
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    focusPostIfReady()
+  }
+
+  private func focusPostIfReady() {
+    guard needsInitialFocus, hasAppeared, !list.isHidden, let postId,
+          let index = rowPosts.firstIndex(where: { $0.id == postId }) else { return }
+    let center = (view.safeAreaInsets.top + list.bounds.height - list.contentInsetBottom) / 2
+    guard center > 0 else { return }
+    // centerItem 会触发布局，先消费以免重入；尺寸未就绪时在下一次布局重试。
+    needsInitialFocus = false
+    needsInitialFocus = !list.centerItem(at: index, viewportMidY: center, animated: !UIAccessibility.isReduceMotionEnabled)
   }
 
   override func viewWillDisappear(_ animated: Bool) {
@@ -228,6 +246,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
       return
     }
     isLoading = true
+    if isUserRefresh { needsInitialFocus = false }
     loadGeneration += 1
     let generation = loadGeneration
     if posts.isEmpty { showState(.loading) }
@@ -239,7 +258,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
         self.list.endRefreshing()
       }
       do {
-        let targetPostId = self.isUserRefresh ? nil : self.postId
+        let targetPostId = self.needsInitialFocus ? self.postId : nil
         let page = try await TiebaThreadAPI.page(
           threadId: self.threadId,
           postId: targetPostId,
@@ -247,12 +266,16 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
           sort: self.sort,
           // 首次进入 / 返回本页：先拿缓存，命中即出内容；若缓存过期或评论缺失，
           // onRevalidated 在后台拉取完成后直接把最新回复更新到当前页面。
-          preferCache: !self.isUserRefresh,
+          preferCache: !self.isUserRefresh && targetPostId == nil,
           onRevalidated: { [weak self] refreshed in
             self?.apply(refreshed, replacing: true, generation: generation, keepMain: false)
           }
         )
         self.apply(page, replacing: true, generation: generation)
+        if generation == self.loadGeneration, let targetPostId, !page.posts.contains(where: { $0.id == targetPostId }) {
+          self.needsInitialFocus = false
+          self.pill.showResult(success: false, text: "这条回复暂时无法定位")
+        }
         if generation == self.loadGeneration, self.isUserRefresh {
           TiebaSceneHaptics.fire("toggle")
         }
@@ -262,8 +285,9 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
         // 楼层就整页报错，前端只剩「帖子已被删除」（推荐流/搜索里「回复：…」卡
         // 点进来正是这条路径）。清掉锚点重取一次：帖子本体还在就正常打开，只是
         // 落不到被推荐的那一楼。
-        if let anchored = self.postId, !anchored.isEmpty {
+        if self.needsInitialFocus {
           self.postId = nil
+          self.needsInitialFocus = false
           self.isLoading = false
           self.reload()
           self.pill.showResult(success: false, text: "该回复可能已被删除，已打开帖子")
@@ -281,6 +305,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
   /// 只看楼主 / 排序：只重取回复（主贴卡与工具栏整块不动，也不出现骨架）。
   /// 与 reload() 的区别只有两点：keepMain（不覆盖钉住的主贴）与不换页键。
   private func reloadReplies() {
+    needsInitialFocus = false
     // 点了就换：作废在飞的旧请求（代际自增）而不是被 isLoading 挡回去——挡回去的话
     // 药丸已显示新档位、列表还是上一次的内容（用户实证"残留切换前的内容"）。
     loadGeneration += 1
@@ -354,6 +379,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
 
   private func jump(to page: Int) {
     guard !isLoading else { return }
+    needsInitialFocus = false
     isLoading = true
     loadGeneration += 1
     let generation = loadGeneration
@@ -497,6 +523,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
     let threadTitle = thread?.title ?? ""
     let threadPoll = thread?.poll
     let mainId = mainPost?.id
+    let focusedID = postId
     // 进帖转场的配对 id 在跨域之前算好（detached 块里不读 self）。
     let heroThreadId = threadId
     let toolbar = toolbarModel()
@@ -568,7 +595,8 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
           // 进帖转场的目标端：只有主贴卡参与配对（回复卡不配对，避免与
           // 列表里的行抢同一个 id）。
           heroThreadId: isMain ? heroThreadId : nil,
-          poll: isMain ? threadPoll : nil
+          poll: isMain ? threadPoll : nil,
+          isFocusedReply: post.id == focusedID
         ))
         kept.append(post)
       }
@@ -594,6 +622,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
       self.list.setPage(pageKey: key, identities: snapshot.identities)
       // 主贴内容身份不随筛选或页码变化，diffable 可能保留原 cell。
       self.list.refreshToolbar(index: 0)
+      self.focusPostIfReady()
       self.refreshMediaVisibility()
     }
   }

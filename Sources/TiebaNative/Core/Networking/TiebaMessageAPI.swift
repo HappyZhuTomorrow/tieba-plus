@@ -129,6 +129,7 @@ struct TiebaMessageItem {
   var threadId = ""
   var threadTitle = ""
   var postId = ""
+  var subpostId: String?
   var content = ""
   /// 毫秒（服务端秒级 ×1000，已是毫秒原样）。
   var createTime: Double = 0
@@ -343,6 +344,23 @@ enum TiebaMessageAPI {
     )
     item.threadId = threadId
     item.postId = postId
+    let type = TiebaJSON.int(raw, "type")
+    let explicitSubpost = firstNonEmpty(text(raw["sub_post_id"] ?? raw["spid"]), text(postInfo["sub_post_id"]))
+    let isSubpost: Bool
+    switch tab {
+    case .reply: isSubpost = TiebaJSON.boolValue(raw["is_floor"]) == true
+    case .at: isSubpost = type == 3
+    case .agree: isSubpost = type == 2
+    }
+    if (Int64(explicitSubpost) ?? 0) > 0 {
+      item.subpostId = explicitSubpost
+      if explicitSubpost == postId { item.postId = "" }
+    } else if isSubpost {
+      item.subpostId = postId
+      item.postId = text(raw["floor_id"] ?? postInfo["floor_id"])
+    } else if (tab == .at && type == 1) || (tab == .agree && type == 3) {
+      item.postId = ""
+    }
     item.id = text(raw["id"] ?? raw["agree_id"] ?? raw["reply_id"] ?? raw["msg_id"])
     if item.id.isEmpty {
       item.id = postId.isEmpty ? threadId : "\(threadId)_\(postId)"

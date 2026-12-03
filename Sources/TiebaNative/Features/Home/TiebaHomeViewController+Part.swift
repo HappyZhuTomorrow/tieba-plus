@@ -19,6 +19,18 @@ extension TiebaHomeViewController: UICollectionViewDelegate {
     applyListShift(CGPoint(x: 0, y: -delta), isExternal: false)
   }
 
+  func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+    shouldRestoreRefreshTop = false
+  }
+
+  func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+    if !decelerate { restoreForumTopIfReady() }
+  }
+
+  func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+    restoreForumTopIfReady()
+  }
+
   /// 轻吸附：回落点已非常接近顶部/底部时收齐最后几十 pt，不做强分页。
   func scrollViewWillEndDragging(
     _ scrollView: UIScrollView,

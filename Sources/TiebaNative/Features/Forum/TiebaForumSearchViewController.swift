@@ -175,8 +175,8 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
 
   // MARK: - 历史
 
-  private func refreshHistory() {
-    history = TiebaSearchHistory.load(forumId: forumId, limit: Self.maxHistory)
+  private func refreshHistory(_ items: [TiebaSearchHistory.Item]? = nil) {
+    history = items ?? TiebaSearchHistory.load(forumId: forumId, limit: Self.maxHistory)
     historyView.configure(
       suggestions: [],
       history: history,
@@ -210,8 +210,18 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
   private func commit(_ text: String) {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
-    searchBar.text = trimmed
+    let link = TiebaNavigator.threadLink(fromSearchText: trimmed)
+    let historyText = link?.canonicalURL ?? trimmed
+    searchBar.text = link != nil && hasSearched ? keyword : historyText
     searchBar.resignFirstResponder()
+    Task { @MainActor in
+      let items = await TiebaSearchHistory.append(keyword: historyText, forumId: forumId, limit: Self.maxHistory)
+      refreshHistory(items)
+    }
+    if let link {
+      TiebaNavigator.shared.navigate(.thread(id: link.id))
+      return
+    }
     keyword = trimmed
     hasSearched = true
     historyView.isHidden = true
@@ -219,10 +229,6 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
     stateView.isHidden = true
     (parent as? TiebaRouteHostViewController)?.syncNativeScreenChrome()
     runSearch(reset: true)
-    // 历史写盘（3 条写 + 重读）不在主线程同步跑；回来后只更内存副本。
-    Task { @MainActor in
-      history = await TiebaSearchHistory.append(keyword: trimmed, forumId: forumId, limit: Self.maxHistory)
-    }
   }
 
   private func showState(_ state: TiebaState) {

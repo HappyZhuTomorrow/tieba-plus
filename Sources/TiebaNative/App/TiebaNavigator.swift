@@ -622,8 +622,8 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
       components.queryItems?.first { $0.name == name }?.value
     }
 
-    // 自有 scheme：tiebalite://<host>/<path>（tblite:// 是同一套的短写）。
-    if scheme == "tiebalite" || scheme == "tblite" {
+    // tiebanext://<host>/<path>，同时兼容旧版深链。
+    if scheme == "tiebanext" || scheme == "tiebalite" || scheme == "tblite" {
       switch host {
       case "notifications":
         // tiebalite://notifications/2 → 初始分段交给 tab 根屏（走 tab 分流，不压栈）。
@@ -672,6 +672,20 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
   private func navigateDeepLink(_ path: String) -> Bool {
     navigate(TiebaRouteTable.parse(path: path) ?? .notFound(path: path))
     return true
+  }
+
+  /// 网页分享链接和官方客户端唤起链接都可直接进帖，历史记录使用干净的网页链接。
+  static func threadLink(fromSearchText text: String) -> (id: String, canonicalURL: String)? {
+    guard let components = URLComponents(string: text),
+      let scheme = components.scheme?.lowercased(),
+      scheme == "https" || scheme == "http" || scheme == "com.baidu.tieba",
+      let host = components.host?.lowercased(), components.user == nil, components.password == nil,
+      let id = extractThreadId(scheme: scheme, host: host, path: components.percentEncodedPath, query: { name in
+        components.queryItems?.first { $0.name == name }?.value
+      }),
+      !id.isEmpty, id.utf8.allSatisfy({ (48...57).contains($0) })
+    else { return nil }
+    return (id, "https://tieba.baidu.com/p/\(id)")
   }
 
   /// src/utils/index.ts 的 extractThreadId 原生版（H17：入参是 URLComponents 已解好的结构化字段，

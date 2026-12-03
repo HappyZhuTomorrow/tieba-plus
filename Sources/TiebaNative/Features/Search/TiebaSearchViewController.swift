@@ -194,6 +194,7 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
       let keyword = initialKeyword
       initialKeyword = ""
       commit(keyword)
+      return
     }
     if #unavailable(iOS 26.0), let dockSearchController, !hasSearched {
       dockSearchController.isActive = true
@@ -348,7 +349,7 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
   private func scheduleSuggestions(for text: String) {
     suggestTask?.cancel()
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else {
+    guard !trimmed.isEmpty, TiebaNavigator.threadLink(fromSearchText: trimmed) == nil else {
       remoteSuggestions = []
       refreshSuggestionDisplay()
       return
@@ -413,14 +414,21 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
   private func commit(_ text: String) {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
-    searchBar.text = trimmed
+    let link = TiebaNavigator.threadLink(fromSearchText: trimmed)
+    let historyText = link?.canonicalURL ?? trimmed
+    searchBar.text = link != nil && hasSearched ? keyword : historyText
     searchBar.resignFirstResponder()
     suggestTask?.cancel()
     remoteSuggestions = []
     suggestions = []
     // 历史写盘（3 条写 + 重读）不在主线程同步跑；回来后只更内存副本。
     Task { @MainActor in
-      history = await TiebaSearchHistory.append(keyword: trimmed, forumId: nil, limit: 20)
+      history = await TiebaSearchHistory.append(keyword: historyText, forumId: nil, limit: 20)
+      refreshSuggestionDisplay()
+    }
+    if let link {
+      TiebaNavigator.shared.navigate(.thread(id: link.id))
+      return
     }
     if trimmed == keyword, hasSearched { return }
     keyword = trimmed

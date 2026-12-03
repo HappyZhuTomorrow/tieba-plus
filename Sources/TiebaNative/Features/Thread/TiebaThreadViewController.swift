@@ -142,6 +142,14 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
       floatingBar.heightAnchor.constraint(equalToConstant: 54),
     ])
     floatingBar.onAction = { [weak self] action in self?.handleBarAction(action) }
+    let moreItems = UIDeferredMenuElement.uncached { [weak self] completion in
+      guard let self else { completion([]); return }
+      let uid = TiebaBackgroundSnapshot.shared.uid
+      completion(TiebaThreadMoreViewController.menuGroups(
+        canDelete: !uid.isEmpty && thread?.authorId == uid, seeLz: seeLz, sort: sort
+      ) { [weak self] action in self?.handleMoreAction(action) })
+    }
+    floatingBar.moreMenu = UIMenu(children: [moreItems])
     moreSignalToken = TiebaThreadMoreSignal.shared.observe { [weak self] threadId, action in
       guard let self, threadId.isEmpty || threadId == self.threadId else { return }
       // sheet 在自身 viewDidDisappear（收起转场结束）后才会发动作，这里直接执行。
@@ -689,18 +697,6 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
     case .collect:
       TiebaSceneHaptics.fire("favorite")
       toggleCollect()
-    case .more:
-      TiebaSceneHaptics.fire("sheet-present")
-      // title/forumId/forumName/isCollected 在迁移前也只是随路由携带、sheet 从未读取，
-      // 类型化后不再传（sheet 实际消费的只有这四项）。
-      TiebaNavigator.shared.navigate(
-        .threadMore(
-          id: threadId,
-          canDelete: thread?.authorId == TiebaBackgroundSnapshot.shared.uid,
-          seeLz: seeLz,
-          sort: sort
-        )
-      )
     }
   }
 

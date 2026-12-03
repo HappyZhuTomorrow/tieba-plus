@@ -1,7 +1,6 @@
 import UIKit
 
-/// 帖子「更多」sheet（原 src/app/thread/[id]/more.tsx）：只读客户端只保留
-/// 浏览、排序、跳页、分享；canDelete 仍随路由兼容传入，但不再生成删除入口。
+/// 帖子「更多」路由。与帖子底栏的原生菜单共享选项、选中状态和动作。
 ///
 /// 点行先收起 sheet；本页 viewDidDisappear（收起转场结束）时经 TiebaThreadMoreSignal
 /// 把动作交给帖子页（原 DeviceEventEmitter 通道的原生替身）。
@@ -33,7 +32,7 @@ final class TiebaThreadMoreViewController: UIViewController {
     form.onRowPress = { [weak self] id in self?.handleRowPress(id) }
     form.onPick = { [weak self] group, value in
       guard group == "sort" else { return }
-      self?.handleSortPick(value)
+      self?.handleRowPress(group, value: value)
     }
     view.addSubview(form)
     NSLayoutConstraint.activate([
@@ -42,10 +41,26 @@ final class TiebaThreadMoreViewController: UIViewController {
       form.topAnchor.constraint(equalTo: view.topAnchor),
       form.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
-    form.sections = sections()
+    form.sections = Self.sections(canDelete: canDelete, seeLz: seeLz, sort: sort)
   }
 
-  private func sections() -> [TiebaFormSection] {
+  static func menuGroups(
+    canDelete: Bool, seeLz: Bool, sort: TiebaThreadSort,
+    onSelect: @escaping (TiebaThreadMoreSignal.Action) -> Void
+  ) -> [UIMenuElement] {
+    sections(canDelete: canDelete, seeLz: seeLz, sort: sort).map { section in
+      let items = section.rows.compactMap { row -> UIAction? in
+        guard let action = Self.action(for: row.id, value: row.value) else { return nil }
+        return UIAction(
+          title: row.title, image: row.icon.flatMap { UIImage(systemName: $0) },
+          attributes: row.destructive ? .destructive : [], state: row.selected ? .on : .off
+        ) { _ in onSelect(action) }
+      }
+      return UIMenu(options: .displayInline, children: items)
+    }
+  }
+
+  private static func sections(canDelete: Bool, seeLz: Bool, sort: TiebaThreadSort) -> [TiebaFormSection] {
     let browsing = [
       TiebaFormRow(
         id: "seeLz",
@@ -122,24 +137,24 @@ final class TiebaThreadMoreViewController: UIViewController {
     TiebaThreadMoreSignal.shared.post(threadId: threadId, action: action)
   }
 
-  private func handleRowPress(_ id: String) {
-    TiebaSceneHaptics.fire("press")
+  private static func action(for id: String, value: String?) -> TiebaThreadMoreSignal.Action? {
     switch id {
-    case "seeLz": pendingAction = .seeLz
-    case "jump": pendingAction = .jump
-    case "share": pendingAction = .share
-    case "copyLink": pendingAction = .copyLink
-    case "delete": pendingAction = .delete
-    default: break
+    case "seeLz": return .seeLz
+    case "jump": return .jump
+    case "share": return .share
+    case "copyLink": return .copyLink
+    case "delete": return .delete
+    case "sort":
+      guard let value, let raw = Int(value), let sort = TiebaThreadSort(rawValue: raw) else { return nil }
+      return .selectSort(sort)
+    default: return nil
     }
-    TiebaNavigator.shared.dismissPresented(animated: true)
   }
 
-  /// 排序档位（option 行的 value = TiebaThreadSort 的 rawValue）。选的就是当前档
-  /// 也不必特判：收起后由帖子页按"同档不重载"处理。
-  private func handleSortPick(_ value: String) {
+  private func handleRowPress(_ id: String, value: String? = nil) {
+    guard let action = Self.action(for: id, value: value) else { return }
     TiebaSceneHaptics.fire("press")
-    pendingAction = .selectSort(TiebaThreadSort(rawValue: Int(value) ?? -1) ?? .hot)
+    pendingAction = action
     TiebaNavigator.shared.dismissPresented(animated: true)
   }
 }

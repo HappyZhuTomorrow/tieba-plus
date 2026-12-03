@@ -118,8 +118,9 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     updateSendState()
   }
 
-  override func viewDidAppear(_ animated: Bool) {
-    super.viewDidAppear(animated)
+  override func viewIsAppearing(_ animated: Bool) {
+    super.viewIsAppearing(animated)
+    // 此时输入框已进窗口，键盘可与编辑器一起进场。
     if photoPanel == nil { textView.becomeFirstResponder() }
   }
 

@@ -54,7 +54,6 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
   /// 行页发布（页键守卫 + 整页后台测量都收敛在 driver）。
   private lazy var driver = TiebaRowPageDriver(list: list, keyPrefix: "forum-\(forumName)")
   private var recordedVisit = false
-  private var lastScrollY: CGFloat = 0
   /// 顶边沿只认一次跨越：到达顶部时给一记克制回弹，后续贴顶帧不再重复起动画。
   private var wasAtTop = true
   /// C3：iPad 指针高亮（圆形）。实例必须强引用（UIPointerInteraction.delegate 是 weak）。
@@ -65,6 +64,11 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
   /// 滚动方向门：累积 ΔY > 14pt 才翻转（上游 ListView.swift:1023-1029），见 TiebaScrollDirectionGate。
   private var fabDirectionGate = TiebaScrollDirectionGate()
   private var fabFunction = "refresh"
+  private var displayedFabFunction: String?
+  private var currentFabFunction: String {
+    if fabFunction == "refresh", !list.isHidden, !list.isAtTop { return "back_to_top" }
+    return fabFunction
+  }
 
   private var isLoggedIn: Bool { !TiebaBackgroundSnapshot.shared.bduss.isEmpty }
 
@@ -171,6 +175,7 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
     applyInsets()
+    applyFabConfiguration()
     // 行宽契约 = 列表宽 − 2×horizontalInset（内缩含内容列居中留白）。
     let columnWidth = list.bounds.width - list.horizontalInset * 2
     driver.updateWidth(columnWidth)
@@ -225,7 +230,7 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
       fabHidden = true
       fabPressActive = false
       setFabPresentation(scale: 0.92, animated: false, spring: true)
-    } else if wasHidden {
+    } else if wasHidden || (fabFunction == "refresh" && fabHidden) {
       fabHidden = false
       setFabPresentation(scale: 1, animated: true, spring: true)
     }
@@ -691,6 +696,7 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
     list.headerSpec = headerSpec()
     publish(fresh: true)
     list.scrollToTop(animated: false)
+    applyFabConfiguration()
     if buckets[tab].isEmpty {
       load(tab: tab, page: 1)
     } else {
@@ -1132,6 +1138,7 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
     }
     stateView.isHidden = false
     list.isHidden = true
+    applyFabConfiguration()
     // 空态仍要看到吧名片/分段（旧页 ListHeaderComponent + EmptyState 同形）。
     if case .empty = state {
       installStateHeader()
@@ -1146,6 +1153,7 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
     list.revealWhenReady { [weak self] in
       self?.stateView.isHidden = true
       self?.list.isHidden = false
+      self?.applyFabConfiguration()
       self?.removeStateHeader()
     }
   }
@@ -1205,11 +1213,14 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
   }
 
   private func applyFabConfiguration() {
+    let function = currentFabFunction
+    guard displayedFabFunction != function else { return }
+    displayedFabFunction = function
     // 原 GlassView（clear 玻璃）的 UIKit 对位：系统玻璃圆钮（iOS 26）；17 退回经典 gray。
     var config: UIButton.Configuration = if #available(iOS 26.0, *) { .glass() } else { .gray() }
     config.cornerStyle = .capsule
     let symbolName: String
-    switch fabFunction {
+    switch function {
     case "back_to_top": symbolName = "arrow.up"
     case "post": symbolName = "square.and.pencil"
     default: symbolName = "arrow.clockwise"
@@ -1220,7 +1231,7 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
     )
     config.baseForegroundColor = TiebaSimpleRowPalette.default.base.text
     fab.configuration = config
-    switch fabFunction {
+    switch function {
     case "back_to_top":
       fab.accessibilityLabel = "回到顶部"
       fab.accessibilityHint = "双击回到列表顶部"
@@ -1234,10 +1245,11 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
   }
 
   private func handleFabPress() {
-    switch fabFunction {
+    switch currentFabFunction {
     case "back_to_top":
       revealFabIfHidden()
-      list.scrollToTop(animated: true)
+      list.scrollToTop(animated: !UIAccessibility.isReduceMotionEnabled)
+      applyFabConfiguration()
     case "post":
       openThreadComposer()
     default:
@@ -1245,9 +1257,7 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
     }
   }
 
-  /// FAB 刷新：回顶 + 重拉当前分段（原实现还伪造 -60 偏移强拉刷新控件，原生不必）。
   private func refreshFromFab() {
-    if lastScrollY > 1 { list.scrollToTop(animated: true) }
     revealFabIfHidden()
     animateRefreshGlyph()
     isUserRefresh = true
@@ -1326,8 +1336,8 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
 
   private func handleScroll(_ scrollView: UIScrollView) {
     let y = scrollView.contentOffset.y
-    lastScrollY = y
-    let isAtTop = y <= 1
+    let isAtTop = list.isAtTop
+    applyFabConfiguration()
     if isAtTop {
       let wasFabHidden = fabHidden
       revealFabIfHidden()
@@ -1339,7 +1349,8 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
     }
     wasAtTop = isAtTop
     // 累积方向门：一次同向滚动只翻一次；这里只做 O(1) 状态机，不触发布局/材质创建。
-    guard fabFunction != "hide" else {
+    // 默认模式下，回顶箭头在列表下方也始终可点。
+    guard fabFunction != "hide", fabFunction != "refresh" else {
       fabDirectionGate.reset()
       return
     }

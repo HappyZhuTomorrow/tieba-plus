@@ -217,10 +217,13 @@ final class TiebaThreadFloatingBar: UIView {
     case reply
     case agree
     case collect
-    case more
   }
 
   var onAction: ((Action) -> Void)?
+  var moreMenu: UIMenu? {
+    get { moreButton.menu }
+    set { moreButton.menu = newValue }
+  }
 
   /// 浮动栏是 chrome：底层用系统液态玻璃，上面只铺一层很薄的卡片色 tint 保证文字
   /// 可读；阴影画在容器层，layoutSubviews 里固定 shadowPath。材质只在 init 建一次，
@@ -295,7 +298,7 @@ final class TiebaThreadFloatingBar: UIView {
     replyButton.addTarget(self, action: #selector(handleReply), for: .touchUpInside)
     agreeButton.addTarget(self, action: #selector(handleAgree), for: .touchUpInside)
     collectButton.addTarget(self, action: #selector(handleCollect), for: .touchUpInside)
-    moreButton.addTarget(self, action: #selector(handleMore), for: .touchUpInside)
+    moreButton.showsMenuAsPrimaryAction = true
     for button in [replyButton, agreeButton, collectButton, moreButton] {
       button.addTarget(self, action: #selector(handlePressDown(_:)), for: [.touchDown, .touchDragEnter])
       button.addTarget(
@@ -509,7 +512,6 @@ final class TiebaThreadFloatingBar: UIView {
   @objc private func handleReply() { onAction?(.reply) }
   @objc private func handleAgree() { onAction?(.agree) }
   @objc private func handleCollect() { onAction?(.collect) }
-  @objc private func handleMore() { onAction?(.more) }
 
   private static func makeButton(_ symbol: String?) -> UIButton {
     let button = UIButton(type: .system)

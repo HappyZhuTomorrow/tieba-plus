@@ -674,18 +674,40 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
     return true
   }
 
-  /// 网页分享链接和官方客户端唤起链接都可直接进帖，历史记录使用干净的网页链接。
+  /// 帖子链接和分享口令都走同一个详情页，历史记录只保存标准网页链接。
   static func threadLink(fromSearchText text: String) -> (id: String, canonicalURL: String)? {
-    guard let components = URLComponents(string: text),
-      let scheme = components.scheme?.lowercased(),
-      scheme == "https" || scheme == "http" || scheme == "com.baidu.tieba",
-      let host = components.host?.lowercased(), components.user == nil, components.password == nil,
-      let id = extractThreadId(scheme: scheme, host: host, path: components.percentEncodedPath, query: { name in
-        components.queryItems?.first { $0.name == name }?.value
-      }),
+    guard let id = threadId(fromShareCode: text) ?? threadId(fromSearchURL: text),
       !id.isEmpty, id.utf8.allSatisfy({ (48...57).contains($0) })
     else { return nil }
     return (id, "https://tieba.baidu.com/p/\(id)")
+  }
+
+  private static func threadId(fromShareCode text: String) -> String? {
+    let prefix = "3.s:/$"
+    guard text.hasPrefix(prefix), text.hasSuffix("$") else { return nil }
+    var payload = text.dropFirst(prefix.count).dropLast()
+    guard !payload.contains("$") else { return nil }
+
+    // 从左边每两个字符分一组，再倒序拼接；奇数长度时最后的单字符会排在最前。
+    var pairs: [Substring] = []
+    while !payload.isEmpty {
+      pairs.append(payload.prefix(2))
+      payload = payload.dropFirst(2)
+    }
+    let decoded = pairs.reversed().joined(separator: "")
+    guard decoded.first == "t", let delimiter = decoded.firstIndex(of: "@") else { return nil }
+    return String(decoded[..<delimiter].dropFirst())
+  }
+
+  private static func threadId(fromSearchURL text: String) -> String? {
+    guard let components = URLComponents(string: text),
+      let scheme = components.scheme?.lowercased(),
+      scheme == "https" || scheme == "http" || scheme == "com.baidu.tieba",
+      let host = components.host?.lowercased(), components.user == nil, components.password == nil
+    else { return nil }
+    return extractThreadId(scheme: scheme, host: host, path: components.percentEncodedPath) { name in
+      components.queryItems?.first { $0.name == name }?.value
+    }
   }
 
   /// src/utils/index.ts 的 extractThreadId 原生版（H17：入参是 URLComponents 已解好的结构化字段，

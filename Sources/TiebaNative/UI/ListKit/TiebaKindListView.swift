@@ -1115,7 +1115,7 @@ public final class TiebaKindListContentView: UIView {
   // TiebaPostRowMetrics.ensureRow）当场关掉——不再需要任何与这一行无关的常量。
   // 残留的"连源都没有"那一帧走 rememberedHeights（这一行自己的上一次真实高度）。
   //
-  // [N3] 但同步补测**只对可见窗口做**（syncRemeasureWindow）：换宽度后首个布局趟若为整页
+  // [N3] 但同步补测**只对可见窗口做**：换宽度后首个布局趟若为整页
   // 每一行当场跑 TextKit（400 楼 = 主线程数百次 1-5ms 排版），旋转动画与分屏拖动会冻结
   // 数百 ms～秒级，且分屏每个 0.5pt 量化步进都重来一轮。窗口之外的行这一帧顶它们**自己
   // 上一次的真实高度**（rememberedHeights，不是被删掉的常量假高度），随后由宿主页在后台按
@@ -1180,7 +1180,7 @@ public final class TiebaKindListContentView: UIView {
   ///      可见窗口时再实测。
   ///
   /// - Parameter syncRemeasure: 这一行是否允许当场同步补测（= 在可见窗口内，见
-  ///   syncRemeasureWindow）。换宽度后的首个布局趟只对窗口内补测，避免整页 TextKit 排版。
+  ///   tiebaRowRemeasureWindow）。换宽度后的首个布局趟只对窗口内补测，避免整页 TextKit 排版。
   /// - Returns: 高度 + 该高度是否为"当前宽度下的实测值"（帧高缓存据此判断能否复用）。
   private func frameHeight(
     at index: Int, width: CGFloat, syncRemeasure: Bool
@@ -1223,26 +1223,13 @@ public final class TiebaKindListContentView: UIView {
     return (height, authoritative)
   }
 
-  /// 可见窗口外多补几行：滚动时下一屏的行常落在窗口外沿，缓冲几行免得"滚一行补测一行"。
-  private static let syncRemeasureBuffer = 4
-
-  /// 同步补测窗口 = 可见行 ± 缓冲（N3）。可见 cell 为空（首帧还没有 cell）时取顶部一小段：
-  /// 那一趟正是"首屏要立刻画准"的时刻。
-  private func syncRemeasureWindow(count: Int) -> ClosedRange<Int> {
-    guard count > 0 else { return 0...0 }
-    let visible = collectionView.indexPathsForVisibleItems.map(\.item)
-    guard let low = visible.min(), let high = visible.max() else {
-      return 0...min(count - 1, 8)
-    }
-    let buffer = Self.syncRemeasureBuffer
-    return max(low - buffer, 0)...min(high + buffer, count - 1)
-  }
-
   /// 整页帧高：按 (pageKey, itemWidth, 行数) 缓存 + 权威位图。
   /// 纯追加只补尾部；滚动中绝不进主线程 TextKit 补测，并只重测可见窗口里不权威的槽位。
   private func frameHeights(width: CGFloat, count: Int) -> [CGFloat] {
     guard count > 0 else { return [] }
-    let window = syncRemeasureWindow(count: count)
+    let window = tiebaRowRemeasureWindow(
+      count: count, visibleItems: collectionView.indexPathsForVisibleItems.map(\.item)
+    )
     let allowsSync = !isScrollInteractionActive
 
     func markNonAuthoritativeVisible(_ authoritative: [Bool]) {

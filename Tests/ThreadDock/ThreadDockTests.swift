@@ -3,10 +3,10 @@ import XCTest
 @testable import TiebaNative
 
 private final class DockScrollView: UIScrollView {
-  var dragging = false
-  var decelerating = false
-  override var isDragging: Bool { dragging }
-  override var isDecelerating: Bool { decelerating }
+  var simulatesDrag = false
+  var simulatesDeceleration = false
+  override var isDragging: Bool { simulatesDrag }
+  override var isDecelerating: Bool { simulatesDeceleration }
 }
 
 final class ThreadDockTests: XCTestCase {
@@ -30,27 +30,27 @@ final class ThreadDockTests: XCTestCase {
       dock.handleScroll(scroll)
     }
     move(to: -96)
-    scroll.dragging = true
+    scroll.simulatesDrag = true
     move(to: -75)
     XCTAssertGreaterThan(dock.layer.transform.m41, 0, "从楼主正文或图片开始向下读时应立即响应")
     move(to: -92)
     XCTAssertTrue(CATransform3DIsIdentity(dock.layer.transform))
-    scroll.dragging = false
+    scroll.simulatesDrag = false
     move(to: 60)
     move(to: 240)
     XCTAssertTrue(CATransform3DIsIdentity(dock.layer.transform), "自动定位楼层时竖栏应留在原位")
-    scroll.dragging = true
+    scroll.simulatesDrag = true
     move(to: 240)
     move(to: 270)
     XCTAssertGreaterThan(dock.layer.transform.m41, 0)
     XCTAssertEqual(dock.layer.transform.m42, 0)
-    scroll.dragging = false
-    scroll.decelerating = true
+    scroll.simulatesDrag = false
+    scroll.simulatesDeceleration = true
     move(to: 230)
     XCTAssertTrue(CATransform3DIsIdentity(dock.layer.transform))
     move(to: 275)
     XCTAssertGreaterThan(dock.layer.transform.m41, 0)
-    scroll.decelerating = false
+    scroll.simulatesDeceleration = false
     move(to: -96)
     XCTAssertTrue(CATransform3DIsIdentity(dock.layer.transform), "回顶时应显示竖栏")
   }

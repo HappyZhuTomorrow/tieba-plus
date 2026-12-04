@@ -253,11 +253,17 @@ jobs:
       - name: Test thread dock on iOS Simulator
         run: |
           brew install bazelisk
-          destination=$(xcrun simctl list runtimes --json | jq -er '
-            [.runtimes[] | select(.isAvailable and (.name | startswith("iOS "))) |
-              {version, device: first(.supportedDeviceTypes[] | .name | select(startswith("iPhone")))}] |
-            sort_by(.version | split(".") | map(tonumber)) | last | [.version, .device] | @tsv')
-          IFS=$'\t' read -r runtime device <<< "$destination"
+          xcrun simctl list runtimes --json | jq -r '
+            [.runtimes[] | select(.isAvailable and (.name | startswith("iOS ")))] |
+            sort_by(.version | split(".") | map(tonumber)) | reverse[] | . as $os |
+            .supportedDeviceTypes[] | select(.name | startswith("iPhone")) |
+            [$os.version, $os.identifier, .name, .identifier] | @tsv' > "$RUNNER_TEMP/iphone-models.tsv"
+          udid=""
+          while IFS=$'\t' read -r runtime runtime_id device device_id; do
+            if udid=$(xcrun simctl create "BAZEL_TEST_${device}_${runtime}" "$device_id" "$runtime_id"); then break; fi
+          done < "$RUNNER_TEMP/iphone-models.tsv"
+          test -n "$udid"
+          xcrun simctl bootstatus "$udid" -b
           echo "Testing on $device, iOS $runtime"
           bazel test //Tests/ThreadDock:Tests --config=sim --features=swift.enable_testing --test_output=all \
             --disk_cache="$HOME/.bazel_cache/disk" --repository_cache="$HOME/.bazel_cache/repository" \

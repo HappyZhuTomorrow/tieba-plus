@@ -373,7 +373,7 @@ final class TiebaThreadFloatingBar: UIView {
     layer.shadowOpacity = darkAppearance ? 0.32 : 0.14
     agreeIcon.image = UIImage(
       systemName: hasAgree ? "heart.fill" : "heart",
-      withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .regular)
+      withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)
     )
     agreeIcon.tintColor = hasAgree ? palette.liked : palette.text
     agreeHighlight.backgroundColor = palette.liked.withAlphaComponent(0.12)
@@ -437,6 +437,11 @@ final class TiebaThreadFloatingBar: UIView {
       scrollDirectionGate = TiebaScrollDirectionGate()
       return
     }
+    // 首屏布局和自动定位楼层也会发滚动回调；竖栏只跟随手势及其惯性。
+    if isVertical && !scrollView.isDragging && !scrollView.isDecelerating {
+      scrollDirectionGate.reset()
+      return
+    }
     guard let direction = scrollDirectionGate.update(contentOffsetY: y) else { return }
     switch direction {
     case .forward:
@@ -472,13 +477,12 @@ final class TiebaThreadFloatingBar: UIView {
     layer.transform = hiddenTransform
   }
 
-  /// 返回帖子页 / 首次上屏时来一记很短的浮入：只位移 10pt、0.98→1，
-  /// 与 Hero 返回落位错开，不抢主贴卡的视觉焦点。Reduce Motion 下保持静态。
+  /// 底栏在页面出现时短暂浮入。竖栏直接显示在最终位置。
   func playEntranceIfNeeded() {
-    guard window != nil, isHidden == false, barHidden == false else { return }
+    guard !isVertical, window != nil, isHidden == false, barHidden == false else { return }
     let start = CATransform3DConcat(
       CATransform3DMakeScale(0.98, 0.98, 1),
-      CATransform3DMakeTranslation(isVertical ? 10 : 0, isVertical ? 0 : 10, 0)
+      CATransform3DMakeTranslation(0, 10, 0)
     )
     TiebaInteractiveMotion.springTransform(
       self,
@@ -539,17 +543,17 @@ final class TiebaThreadFloatingBar: UIView {
 
   /// 横栏心形与其他按钮对齐；竖栏把心形与下方计数一起居中。
   private func layoutAgreeContent() {
-    let iconSide: CGFloat = 20
+    let iconSize = isVertical ? (agreeIcon.image?.size ?? .zero) : CGSize(width: 20, height: 20)
     let hasCount = !(agreeCount.text ?? "").isEmpty
     let center = buttonStack.convert(agreeButton.center, to: self)
     let countHeight = ceil(agreeCount.font.lineHeight)
-    let iconY = center.y - iconSide / 2 - (isVertical && hasCount ? (countHeight + 2) / 2 : 0)
+    let iconY = center.y - iconSize.height / 2 - (isVertical && hasCount ? (countHeight + 2) / 2 : 0)
     agreeIcon.frame = CGRect(
-      x: center.x - iconSide / 2,
+      x: center.x - iconSize.width / 2,
       y: iconY,
-      width: iconSide,
-      height: iconSide
-    ).integral
+      width: iconSize.width,
+      height: iconSize.height
+    )
     agreeCount.isHidden = !hasCount
     if hasCount {
       agreeCount.sizeToFit()

@@ -156,8 +156,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     hasAppeared = true
-    // Hero 返回/首次落位完成后，浮条再做 10pt 的短浮入；它只动 chrome，
-    // 不抢主贴卡目标几何，也不会与导航转场同时抢第一帧。
+    // 底栏的浮入等导航转场完成后再播。
     floatingBar.playEntranceIfNeeded()
     focusPostIfReady()
   }

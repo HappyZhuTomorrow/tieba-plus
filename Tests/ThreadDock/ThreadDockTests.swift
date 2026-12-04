@@ -1,0 +1,71 @@
+import UIKit
+import XCTest
+@testable import TiebaNative
+
+private final class DockScrollView: UIScrollView {
+  var dragging = false
+  var decelerating = false
+  override var isDragging: Bool { dragging }
+  override var isDecelerating: Bool { decelerating }
+}
+
+final class ThreadDockTests: XCTestCase {
+  @MainActor
+  func testRightDockStaysStillOnAppearanceAndFollowsUserScrolling() {
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    let dock = TiebaThreadFloatingBar()
+    dock.translatesAutoresizingMaskIntoConstraints = false
+    window.addSubview(dock)
+    dock.position(onRight: true)
+    window.layoutIfNeeded()
+    dock.playEntranceIfNeeded()
+    XCTAssertNil(dock.layer.animation(forKey: "tieba.floating.visibility"))
+
+    let scroll = DockScrollView(frame: window.bounds)
+    scroll.contentSize = CGSize(width: window.bounds.width, height: 2400)
+    func move(to y: CGFloat) {
+      scroll.contentOffset.y = y
+      dock.handleScroll(scroll)
+    }
+    move(to: 60)
+    move(to: 240)
+    XCTAssertTrue(CATransform3DIsIdentity(dock.layer.transform), "自动定位楼层时竖栏应留在原位")
+    scroll.dragging = true
+    move(to: 240)
+    move(to: 270)
+    XCTAssertGreaterThan(dock.layer.transform.m41, 0)
+    XCTAssertEqual(dock.layer.transform.m42, 0)
+    scroll.dragging = false
+    scroll.decelerating = true
+    move(to: 230)
+    XCTAssertTrue(CATransform3DIsIdentity(dock.layer.transform))
+    move(to: 275)
+    XCTAssertGreaterThan(dock.layer.transform.m41, 0)
+    scroll.decelerating = false
+    move(to: 0)
+    XCTAssertTrue(CATransform3DIsIdentity(dock.layer.transform), "回顶时应显示竖栏")
+  }
+
+  @MainActor
+  func testHeartUsesItsSymbolSizeWithAndWithoutACount() throws {
+    let host = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    let dock = TiebaThreadFloatingBar()
+    dock.translatesAutoresizingMaskIntoConstraints = false
+    host.addSubview(dock)
+    dock.position(onRight: true)
+    host.layoutIfNeeded()
+    for liked in [false, true] {
+      dock.configure(hasAgree: liked, zanNum: liked ? 251 : 0, isCollected: false, palette: .default)
+      dock.layoutIfNeeded()
+      let heart = try XCTUnwrap(dock.subviews.compactMap { $0 as? UIImageView }.first)
+      let symbol = try XCTUnwrap(heart.image)
+      XCTAssertEqual(heart.bounds.width, symbol.size.width, accuracy: 1)
+      XCTAssertEqual(heart.bounds.height, symbol.size.height, accuracy: 1)
+      if liked {
+        let count = try XCTUnwrap(dock.subviews.compactMap { $0 as? UILabel }.first)
+        XCTAssertFalse(count.isHidden)
+        XCTAssertLessThan(heart.frame.maxY, count.frame.minY)
+      }
+    }
+  }
+}

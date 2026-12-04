@@ -428,13 +428,13 @@ final class TiebaThreadFloatingBar: UIView {
   /// 手感变化：显隐**更稳、更可预期** —— 轻轻抖不再切换；真的要往下看/往回翻时才收放，
   /// 且同方向连读滚动只翻转一次（累加清零），不再每帧重判。
   func handleScroll(_ scrollView: UIScrollView) {
-    let y = scrollView.contentOffset.y
-    let threshold = max(scrollView.adjustedContentInset.top, 0) + 10
-    let isAtTop = y < threshold
+    // 列表顶点的 contentOffset 是负的顶部内缩。统一成从正文顶点算起的阅读距离。
+    let distanceFromTop = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+    let isAtTop = distanceFromTop <= 1
     if isAtTop {
       if barHidden { setBarHidden(false) }
-      // 回顶 = 位置被外力重置，累加量作废（否则回顶那一大段位移会被算成一次翻转）。
-      scrollDirectionGate = TiebaScrollDirectionGate()
+      // 下拉回弹都以页首为起点，下一帧即可计入手势位移。
+      scrollDirectionGate = TiebaScrollDirectionGate(contentOffsetY: 0)
       return
     }
     // 首屏布局和自动定位楼层也会发滚动回调；竖栏只跟随手势及其惯性。
@@ -442,7 +442,7 @@ final class TiebaThreadFloatingBar: UIView {
       scrollDirectionGate.reset()
       return
     }
-    guard let direction = scrollDirectionGate.update(contentOffsetY: y) else { return }
+    guard let direction = scrollDirectionGate.update(contentOffsetY: distanceFromTop) else { return }
     switch direction {
     case .forward:
       if !barHidden { setBarHidden(true) }

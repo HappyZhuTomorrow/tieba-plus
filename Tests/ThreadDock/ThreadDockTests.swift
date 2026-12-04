@@ -23,10 +23,19 @@ final class ThreadDockTests: XCTestCase {
 
     let scroll = DockScrollView(frame: window.bounds)
     scroll.contentSize = CGSize(width: window.bounds.width, height: 2400)
+    scroll.contentInsetAdjustmentBehavior = .never
+    scroll.contentInset.top = 96
     func move(to y: CGFloat) {
       scroll.contentOffset.y = y
       dock.handleScroll(scroll)
     }
+    move(to: -96)
+    scroll.dragging = true
+    move(to: -75)
+    XCTAssertGreaterThan(dock.layer.transform.m41, 0, "从楼主正文或图片开始向下读时应立即响应")
+    move(to: -92)
+    XCTAssertTrue(CATransform3DIsIdentity(dock.layer.transform))
+    scroll.dragging = false
     move(to: 60)
     move(to: 240)
     XCTAssertTrue(CATransform3DIsIdentity(dock.layer.transform), "自动定位楼层时竖栏应留在原位")
@@ -42,7 +51,7 @@ final class ThreadDockTests: XCTestCase {
     move(to: 275)
     XCTAssertGreaterThan(dock.layer.transform.m41, 0)
     scroll.decelerating = false
-    move(to: 0)
+    move(to: -96)
     XCTAssertTrue(CATransform3DIsIdentity(dock.layer.transform), "回顶时应显示竖栏")
   }
 

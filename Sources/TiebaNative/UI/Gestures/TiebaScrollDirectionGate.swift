@@ -37,7 +37,9 @@ struct TiebaScrollDirectionGate: Sendable {
   /// 当前已认定的方向（nil = 还没翻过）。
   private(set) var direction: Direction?
 
-  init() {}
+  init(contentOffsetY: CGFloat? = nil) {
+    lastOffsetY = contentOffsetY
+  }
 
   /// 回顶/换页等"位置被外力重置"的时刻调用：丢掉累加量，下一次调用重新记基线。
   /// （不重置的话，程序化回顶那一大段位移会被算成一次方向翻转。）

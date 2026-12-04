@@ -286,6 +286,7 @@ final class TiebaThreadFloatingBar: UIView {
     buttonStack.alignment = .fill
     backButton.isHidden = true
     backButton.accessibilityLabel = "返回上一级"
+    TiebaChrome.installChromePressHaptics(on: backButton)
     for button in [replyButton, agreeButton, collectButton, moreButton, backButton] {
       buttonStack.addArrangedSubview(button)
     }

@@ -56,6 +56,29 @@ final class ThreadDockTests: XCTestCase {
   }
 
   @MainActor
+  func testBackButtonUsesNavigationPressFeedbackAndReturnsOnce() throws {
+    let host = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    let dock = TiebaThreadFloatingBar()
+    dock.translatesAutoresizingMaskIntoConstraints = false
+    host.addSubview(dock)
+    dock.position(onRight: true)
+    host.layoutIfNeeded()
+    let stack = try XCTUnwrap(dock.subviews.compactMap { $0 as? UIStackView }.first)
+    let back = try XCTUnwrap(stack.arrangedSubviews.compactMap { $0 as? UIButton }.first {
+      $0.accessibilityLabel == "返回上一级"
+    })
+    let installed = try XCTUnwrap(back.gestureRecognizers?.compactMap { $0 as? UILongPressGestureRecognizer }.first)
+    XCTAssertEqual(installed.minimumPressDuration, 0)
+    XCTAssertFalse(installed.cancelsTouchesInView)
+    TiebaChrome.applyChromePress(on: back, at: CGPoint(x: back.bounds.midX, y: back.bounds.midY))
+    XCTAssertTrue(TiebaChrome.pressDedup.withLock { $0.lastControl === back })
+    var returns = 0
+    dock.onAction = { if case .back = $0 { returns += 1 } }
+    back.sendActions(for: .touchUpInside)
+    XCTAssertEqual(returns, 1)
+  }
+
+  @MainActor
   func testHeartUsesItsSymbolSizeWithAndWithoutACount() throws {
     let host = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let dock = TiebaThreadFloatingBar()

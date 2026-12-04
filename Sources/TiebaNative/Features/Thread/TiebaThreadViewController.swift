@@ -11,7 +11,8 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
   var screenTitle: String? { nil }
   var screenRightBarItems: [UIBarButtonItem]? { forumBarItems() }
   /// 作为右侧分栏嵌入贴吧页/动态页时注入：删帖等收尾动作直接关闭右侧分栏而非退出整个主页面。
-  var onCloseEmbedded: (() -> Void)?
+  enum CloseReason { case back, deleted }
+  var onCloseEmbedded: ((CloseReason) -> Void)?
   /// 帖子首包落地后回传所属吧名与吧 ID（供动态页分栏右侧顶栏胶囊同步）。
   var onForumInfoResolved: ((_ forumName: String, _ forumId: String) -> Void)?
 
@@ -133,17 +134,6 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
     }
     floatingBar.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(floatingBar)
-    // 手机维持屏宽 72%（iPhone 375 → 270）；iPad 上 72% 会到 737pt（四个 184pt
-    // 空槽），故 72% 降为高位、再由浮动条上限收窄（360 ≈ 四个图标按钮的舒适宽）。
-    let barWidth = floatingBar.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.72)
-    barWidth.priority = .defaultHigh
-    NSLayoutConstraint.activate([
-      floatingBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-      floatingBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -2),
-      barWidth,
-      floatingBar.widthAnchor.constraint(lessThanOrEqualToConstant: TiebaLayout.floatingMaxWidth),
-      floatingBar.heightAnchor.constraint(equalToConstant: 54),
-    ])
     floatingBar.onAction = { [weak self] action in self?.handleBarAction(action) }
     let moreItems = UIDeferredMenuElement.uncached { [weak self] completion in
       guard let self else { completion([]); return }
@@ -158,7 +148,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
       // sheet 在自身 viewDidDisappear（收起转场结束）后才会发动作，这里直接执行。
       self.handleMoreAction(action)
     }
-    showShortcut = TiebaPreferenceSnapshot.bool("showShortcutInThread", default: true)
+    refreshPreferences()
     floatingBar.isHidden = !showShortcut
     reload()
   }
@@ -207,6 +197,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
   /// 偏好/主题可能在本屏离开期间被改（设置页）：每次出现现读。
   override func refreshPreferences() {
     showShortcut = TiebaPreferenceSnapshot.bool("showShortcutInThread", default: true)
+    floatingBar.position(onRight: TiebaPreferenceSnapshot.bool("threadDockOnRight", default: false))
   }
 
   /// 主题色板（基类实现）+ 已知主贴占位同色（骨架期可见，必须一起换色）。
@@ -232,7 +223,8 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
   /// 底部让位浮动胶囊（旧页 paddingBottom = insets.bottom + 80/12 同值）。
   override func applyInsets() {
     applyBaseInsets()
-    list.contentInsetBottom = view.safeAreaInsets.bottom + (showShortcut ? 78 : 12)
+    list.contentInsetBottom = view.safeAreaInsets.bottom + (showShortcut && !floatingBar.isVertical ? 78 : 12)
+    floatingBar.updateHiddenPosition()
   }
 
   /// 状态视图/列表切换后同步浮动胶囊（隐藏时也要跟着藏，避免压在状态块上）。
@@ -740,6 +732,16 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
     case .collect:
       TiebaSceneHaptics.fire("favorite")
       toggleCollect()
+    case .back:
+      closeThread(.back)
+    }
+  }
+
+  private func closeThread(_ reason: CloseReason) {
+    if let onCloseEmbedded {
+      onCloseEmbedded(reason)
+    } else {
+      TiebaNavigator.shared.goBack()
     }
   }
 
@@ -1211,11 +1213,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
           pill.showResult(success: true, text: "已删除回复")
         } else {
           pill.showResult(success: true, text: "已删除帖子")
-          if let onCloseEmbedded {
-            onCloseEmbedded()
-          } else {
-            _ = TiebaNavigator.shared.goBack()
-          }
+          closeThread(.deleted)
         }
       } catch {
         TiebaSceneHaptics.fire("action-fail")

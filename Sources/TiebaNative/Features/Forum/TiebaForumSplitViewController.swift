@@ -270,8 +270,8 @@ final class TiebaForumSplitViewController: UIViewController, TiebaNativeScreen {
       seeLz: false,
       fromFavorites: false
     )
-    next.onCloseEmbedded = { [weak self] in
-      self?.closeDetail(animated: true, refreshForum: true)
+    next.onCloseEmbedded = { [weak self] reason in
+      self?.closeDetail(animated: true, refreshForum: reason == .deleted)
     }
 
     let previous = detailVC

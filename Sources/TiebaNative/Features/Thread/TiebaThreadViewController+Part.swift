@@ -210,13 +210,14 @@ private final class TiebaThreadForumAvatarItem: UIControl {
   }
 }
 
-// MARK: - 底部浮动胶囊（回复 / 帖点赞 / 收藏 / 更多）
+// MARK: - 帖内浮动快捷栏
 
 final class TiebaThreadFloatingBar: UIView {
   enum Action {
     case reply
     case agree
     case collect
+    case back
   }
 
   var onAction: ((Action) -> Void)?
@@ -231,15 +232,19 @@ final class TiebaThreadFloatingBar: UIView {
   private let glass = TiebaGlassContainerView.makeEffect(clear: true)
   private let background = UIView()
   private let replyButton = TiebaThreadFloatingBar.makeButton("square.and.pencil")
-  // 点赞图标与计数分开摆（计数在图标正上方，不再画进按钮里当角标）。
+  // 横栏的计数在心形上方，竖栏的计数在心形下方。
   private let agreeButton = TiebaThreadFloatingBar.makeButton(nil)
   private let agreeIcon = UIImageView()
   private let agreeCount = UILabel()
   private let collectButton = TiebaThreadFloatingBar.makeButton("star")
   private let moreButton = TiebaThreadFloatingBar.makeButton("ellipsis")
+  private let backButton = TiebaThreadFloatingBar.makeButton("chevron.backward")
   private let agreeHighlight = UIView()
   private let collectHighlight = UIView()
   private let buttonStack = UIStackView()
+  private var placementConstraints: [NSLayoutConstraint] = []
+  private static let visibilityAnimationKey = "tieba.floating.visibility"
+  var isVertical: Bool { buttonStack.axis == .vertical }
   private var palette: TiebaFeedRowPalette = .default
   /// 只在真正变化时播选中弹簧；每次数据落地/主题重配不重复起动画。
   private var observedHasAgree: Bool?
@@ -276,13 +281,12 @@ final class TiebaThreadFloatingBar: UIView {
       highlight.layer.cornerCurve = .continuous
       addSubview(highlight)
     }
-    // 四个按钮等宽排布（原手摆 frame 的等价）：fillEqually 的槽心 = 原 itemWidth 槽心，
-    // 高度锁 44 后垂直居中，图标位置与手摆完全一致。
     buttonStack.axis = .horizontal
     buttonStack.distribution = .fillEqually
-    buttonStack.alignment = .center
-    for button in [replyButton, agreeButton, collectButton, moreButton] {
-      button.heightAnchor.constraint(equalToConstant: 44).isActive = true
+    buttonStack.alignment = .fill
+    backButton.isHidden = true
+    backButton.accessibilityLabel = "返回上一级"
+    for button in [replyButton, agreeButton, collectButton, moreButton, backButton] {
       buttonStack.addArrangedSubview(button)
     }
     addSubview(buttonStack)
@@ -293,13 +297,16 @@ final class TiebaThreadFloatingBar: UIView {
     agreeCount.font = TiebaFont.with(
       size: 11 * TiebaTypography.bodyScale(), weight: .semibold, traits: .monospacedNumbers)
     agreeCount.textAlignment = .center
+    agreeCount.adjustsFontSizeToFitWidth = true
+    agreeCount.minimumScaleFactor = 0.75
     agreeCount.isUserInteractionEnabled = false
     addSubview(agreeCount)
     replyButton.addTarget(self, action: #selector(handleReply), for: .touchUpInside)
     agreeButton.addTarget(self, action: #selector(handleAgree), for: .touchUpInside)
     collectButton.addTarget(self, action: #selector(handleCollect), for: .touchUpInside)
+    backButton.addTarget(self, action: #selector(handleBack), for: .touchUpInside)
     moreButton.showsMenuAsPrimaryAction = true
-    for button in [replyButton, agreeButton, collectButton, moreButton] {
+    for case let button as UIButton in buttonStack.arrangedSubviews {
       button.addTarget(self, action: #selector(handlePressDown(_:)), for: [.touchDown, .touchDragEnter])
       button.addTarget(
         self,
@@ -310,6 +317,44 @@ final class TiebaThreadFloatingBar: UIView {
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+  func position(onRight: Bool) {
+    guard let host = superview, placementConstraints.isEmpty || onRight != isVertical else { return }
+    NSLayoutConstraint.deactivate(placementConstraints)
+    let safe = host.safeAreaLayoutGuide
+    buttonStack.axis = onRight ? .vertical : .horizontal
+    backButton.isHidden = !onRight
+    if onRight {
+      // 右侧略低于中线；横屏或较矮的分栏内，优先让五个按钮留在安全区。
+      let centerY = centerYAnchor.constraint(equalTo: safe.centerYAnchor, constant: 64)
+      centerY.priority = .defaultLow
+      let height = heightAnchor.constraint(equalToConstant: 248)
+      height.priority = .defaultHigh
+      placementConstraints = [
+        rightAnchor.constraint(equalTo: safe.rightAnchor, constant: -8),
+        widthAnchor.constraint(equalToConstant: 48),
+        topAnchor.constraint(greaterThanOrEqualTo: safe.topAnchor, constant: 4),
+        bottomAnchor.constraint(lessThanOrEqualTo: safe.bottomAnchor, constant: -4),
+        centerY, height,
+      ]
+    } else {
+      let width = widthAnchor.constraint(equalTo: host.widthAnchor, multiplier: 0.72)
+      width.priority = .defaultHigh
+      placementConstraints = [
+        centerXAnchor.constraint(equalTo: host.centerXAnchor),
+        bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -2),
+        widthAnchor.constraint(lessThanOrEqualToConstant: TiebaLayout.floatingMaxWidth),
+        heightAnchor.constraint(equalToConstant: 54), width,
+      ]
+    }
+    NSLayoutConstraint.activate(placementConstraints)
+    layer.removeAnimation(forKey: Self.visibilityAnimationKey)
+    layer.transform = CATransform3DIdentity
+    barHidden = false
+    accessibilityElementsHidden = false
+    scrollDirectionGate = TiebaScrollDirectionGate()
+    setNeedsLayout()
+  }
 
   func configure(hasAgree: Bool, zanNum: Int, isCollected: Bool, palette: TiebaFeedRowPalette) {
     let previousHasAgree = observedHasAgree
@@ -338,11 +383,11 @@ final class TiebaThreadFloatingBar: UIView {
     collectHighlight.backgroundColor = UIColor.systemYellow.withAlphaComponent(0.14)
     collectHighlight.isHidden = isCollected == false
     replyButton.tintColor = palette.text
+    backButton.tintColor = palette.text
     moreButton.tintColor = palette.text
     agreeCount.text = zanNum > 0 ? TiebaForumFormat.count(zanNum) : ""
     agreeCount.textColor = TiebaAccessibleColors.metadata
-    // 四颗主操作键此前都没有名字：读屏只能念出无名「按钮」，点赞态又画在非交互的图标/计数上。
-    // 标题随状态走，点赞/收藏另加 .selected 与计数值，读屏才拿得到当前态。
+    // 点赞与收藏的读屏名称、选中状态和计数随数据更新。
     replyButton.accessibilityLabel = "回复主贴"
     agreeButton.accessibilityLabel = hasAgree ? "取消点赞" : "点赞"
     agreeButton.accessibilityTraits = hasAgree ? [.button, .selected] : .button
@@ -389,7 +434,7 @@ final class TiebaThreadFloatingBar: UIView {
     if isAtTop {
       if barHidden { setBarHidden(false) }
       // 回顶 = 位置被外力重置，累加量作废（否则回顶那一大段位移会被算成一次翻转）。
-      scrollDirectionGate.reset()
+      scrollDirectionGate = TiebaScrollDirectionGate()
       return
     }
     guard let direction = scrollDirectionGate.update(contentOffsetY: y) else { return }
@@ -404,14 +449,27 @@ final class TiebaThreadFloatingBar: UIView {
   private func setBarHidden(_ value: Bool) {
     guard value != barHidden else { return }
     barHidden = value
-    let offset: CGFloat = value ? 120 : 0
+    accessibilityElementsHidden = value
     // 显隐只由 TiebaScrollDirectionGate 的方向翻转触发；同一方向连续滚动不会重复
     // 进入这里。动画本身可中断：新方向到来时从 presentation 当前位置接新弹簧。
     TiebaInteractiveMotion.springTransform(
       self,
-      to: CATransform3DMakeTranslation(0, offset, 0),
-      key: "tieba.floating.visibility"
+      to: value ? hiddenTransform : CATransform3DIdentity,
+      key: Self.visibilityAnimationKey
     )
+  }
+
+  private var hiddenTransform: CATransform3D {
+    guard isVertical, let host = superview else { return CATransform3DMakeTranslation(0, 120, 0) }
+    // 位移到宿主的物理右边界之外，包含横屏安全区和玻璃投影。
+    let distance = host.bounds.maxX - center.x + bounds.width / 2 + layer.shadowRadius * 2
+    return CATransform3DMakeTranslation(distance, 0, 0)
+  }
+
+  func updateHiddenPosition() {
+    guard barHidden, isVertical, !CATransform3DEqualToTransform(layer.transform, hiddenTransform) else { return }
+    layer.removeAnimation(forKey: Self.visibilityAnimationKey)
+    layer.transform = hiddenTransform
   }
 
   /// 返回帖子页 / 首次上屏时来一记很短的浮入：只位移 10pt、0.98→1，
@@ -420,18 +478,17 @@ final class TiebaThreadFloatingBar: UIView {
     guard window != nil, isHidden == false, barHidden == false else { return }
     let start = CATransform3DConcat(
       CATransform3DMakeScale(0.98, 0.98, 1),
-      CATransform3DMakeTranslation(0, 10, 0)
+      CATransform3DMakeTranslation(isVertical ? 10 : 0, isVertical ? 0 : 10, 0)
     )
     TiebaInteractiveMotion.springTransform(
       self,
       to: CATransform3DIdentity,
-      key: "tieba.floating.visibility",
+      key: Self.visibilityAnimationKey,
       from: start
     )
   }
 
-  /// 浮条只让四颗按钮吃触摸，圆角/空白区域穿透给列表滚动；避免 chrome 边缘
-  /// 形成一条看不见的 54pt 死带。
+  /// 浮条边缘的空白允许列表接收触摸。
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     let hit = super.hitTest(point, with: event)
     if hit === self || hit === buttonStack || hit === background || hit === glass {
@@ -442,16 +499,21 @@ final class TiebaThreadFloatingBar: UIView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    layer.cornerRadius = min(bounds.width, bounds.height) / 2
     glass.frame = bounds
     glass.layer.cornerRadius = layer.cornerRadius
     background.frame = bounds
+    background.layer.cornerRadius = layer.cornerRadius
     // 投影轮廓按实际尺寸给（没有它 Core Animation 每帧从图层内容算轮廓）。
     layer.shadowPath = UIBezierPath(
       roundedRect: bounds,
       cornerRadius: layer.cornerRadius
     ).cgPath
     // 先让 stack 落位：下面 layoutAgreeContent 读的是 agreeButton.frame（箭头/计数）。
-    buttonStack.frame = bounds
+    // 横栏保持原有的 44pt 点击高度，竖栏让五个按钮均分高度。
+    buttonStack.frame = isVertical
+      ? bounds.insetBy(dx: 0, dy: 4)
+      : CGRect(x: 0, y: bounds.midY - 22, width: bounds.width, height: 44)
     buttonStack.layoutIfNeeded()
     layoutSelectionHighlights()
     layoutAgreeContent()
@@ -464,9 +526,10 @@ final class TiebaThreadFloatingBar: UIView {
       (collectHighlight, collectButton),
     ]
     for (highlight, button) in pairs {
+      let center = buttonStack.convert(button.center, to: self)
       highlight.frame = CGRect(
-        x: button.frame.midX - side / 2,
-        y: button.frame.midY - side / 2,
+        x: center.x - side / 2,
+        y: center.y - side / 2,
         width: side,
         height: side
       )
@@ -474,27 +537,26 @@ final class TiebaThreadFloatingBar: UIView {
     }
   }
 
-  /// 点赞计数绝对定位在图标正上方；图标**恒钉按钮垂直中心**。
-  /// 改前症状：计数+图标整组垂直居中 ⇒ 计数从无到有使组高变化，心形图标被往下推约 7.5pt
-  ///（首楼点赞 0→1 的瞬间像误触抖动）。
-  /// 改后行为：图标位置与计数有无无关（与同排其它三键一致），计数固定在图标上方 2pt，只做显隐。
+  /// 横栏心形与其他按钮对齐；竖栏把心形与下方计数一起居中。
   private func layoutAgreeContent() {
     let iconSide: CGFloat = 20
     let hasCount = !(agreeCount.text ?? "").isEmpty
+    let center = buttonStack.convert(agreeButton.center, to: self)
+    let countHeight = ceil(agreeCount.font.lineHeight)
+    let iconY = center.y - iconSide / 2 - (isVertical && hasCount ? (countHeight + 2) / 2 : 0)
     agreeIcon.frame = CGRect(
-      x: agreeButton.frame.midX - iconSide / 2,
-      y: agreeButton.frame.midY - iconSide / 2,
+      x: center.x - iconSide / 2,
+      y: iconY,
       width: iconSide,
       height: iconSide
     ).integral
     agreeCount.isHidden = !hasCount
     if hasCount {
       agreeCount.sizeToFit()
-      let countHeight = ceil(agreeCount.font.lineHeight)
-      let width = ceil(agreeCount.bounds.width) + 2
+      let width = min(ceil(agreeCount.bounds.width) + 2, agreeButton.bounds.width)
       agreeCount.frame = CGRect(
-        x: agreeButton.frame.midX - width / 2,
-        y: agreeIcon.frame.minY - 2 - countHeight,
+        x: center.x - width / 2,
+        y: isVertical ? agreeIcon.frame.maxY + 2 : agreeIcon.frame.minY - 2 - countHeight,
         width: width,
         height: countHeight
       )
@@ -512,6 +574,7 @@ final class TiebaThreadFloatingBar: UIView {
   @objc private func handleReply() { onAction?(.reply) }
   @objc private func handleAgree() { onAction?(.agree) }
   @objc private func handleCollect() { onAction?(.collect) }
+  @objc private func handleBack() { onAction?(.back) }
 
   private static func makeButton(_ symbol: String?) -> UIButton {
     let button = UIButton(type: .system)

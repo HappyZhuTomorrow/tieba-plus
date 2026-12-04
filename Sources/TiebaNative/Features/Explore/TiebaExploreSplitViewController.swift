@@ -390,7 +390,7 @@ final class TiebaExploreSplitViewController: UIViewController, TiebaTabReselecta
       fromFavorites: false
     )
     next.additionalSafeAreaInsets = UIEdgeInsets(top: Self.detailHeaderHeight, left: 0, bottom: 0, right: 0)
-    next.onCloseEmbedded = { [weak self] in
+    next.onCloseEmbedded = { [weak self] _ in
       self?.closeDetail(animated: true)
     }
     next.onForumInfoResolved = { [weak self] resolvedName, resolvedId in

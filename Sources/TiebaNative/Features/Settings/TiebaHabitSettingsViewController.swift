@@ -31,7 +31,7 @@ final class TiebaHabitSettingsViewController: TiebaFormPageController {
     "navBarDoubleTapToTop", "tabBarMinimizeEnabled", "defaultSortType", "defaultPostSort",
     "hideMedia",
     "imageGridLayout",
-    "showBothUsername", "showShortcutInThread", "threadShowForumName", "forumFabFunction",
+    "showBothUsername", "showShortcutInThread", "threadDockOnRight", "threadShowForumName", "forumFabFunction",
     "timestampStyle",
     "showIpLocation", "showLevelBadge", "showLevelTitle", "hideBlockedContent", "blockVideo",
     "filterAdThreads", "filterDeletedThreads", "filterReplyFeedCards", "imageFadeIn",
@@ -68,6 +68,7 @@ final class TiebaHabitSettingsViewController: TiebaFormPageController {
     setFlag("imageGridLayout", default: false)
     setFlag("showBothUsername", default: false)
     setFlag("showShortcutInThread", default: true)
+    setFlag("threadDockOnRight", default: false)
     setFlag("threadShowForumName", default: true)
     setFlag("showIpLocation", default: true)
     setFlag("showLevelBadge", default: true)
@@ -186,6 +187,9 @@ final class TiebaHabitSettingsViewController: TiebaFormPageController {
         rows: [
           toggle("showBothUsername", "显示两个用户名", "person.2.fill", default: false),
           toggle("showShortcutInThread", "贴内显示快捷按钮", "bolt.fill", default: true),
+          toggle(
+            "threadDockOnRight", "帖子快捷栏靠右竖排", "sidebar.right", default: false,
+            subtitle: "将贴内快捷按钮移到右侧，并在末尾增加返回键"),
           TiebaFormRow(
             id: "defaultPostSort",
             kind: .picker,

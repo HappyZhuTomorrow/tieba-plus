@@ -238,9 +238,15 @@ jobs:
           path: build/${{ env.IPA_NAME }}
           if-no-files-found: error
 
+  thread-dock-tests:
+    if: inputs.test_thread_dock
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
       - name: Test thread dock on iOS Simulator
-        if: inputs.test_thread_dock
-        run: bazel test //Tests/ThreadDock:Tests --config=sim --features=swift.enable_testing --test_output=errors
+        run: |
+          brew install bazelisk
+          bazel test //Tests/ThreadDock:Tests --config=sim --features=swift.enable_testing --test_output=all
 
   # 构建产物出来后发 Release，挂上那一个 IPA。
   # 只在"手动触发且填了 tag_name"或"push 了 v* tag"时执行。

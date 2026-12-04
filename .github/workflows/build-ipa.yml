@@ -243,10 +243,26 @@ jobs:
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.bazel_cache/disk
+            ~/.bazel_cache/repository
+          key: bazel-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', '.bazelrc', '.bazelversion', 'BUILD.bazel', '**/BUILD.bazel') }}
+          restore-keys: bazel-${{ runner.os }}-
       - name: Test thread dock on iOS Simulator
         run: |
           brew install bazelisk
-          bazel test //Tests/ThreadDock:Tests --config=sim --features=swift.enable_testing --test_output=all
+          destination=$(xcrun simctl list runtimes --json | jq -er '
+            [.runtimes[] | select(.isAvailable and (.name | startswith("iOS "))) |
+              {version, device: first(.supportedDeviceTypes[] | .name | select(startswith("iPhone")))}] |
+            sort_by(.version | split(".") | map(tonumber)) | last | [.version, .device] | @tsv')
+          IFS=$'\t' read -r runtime device <<< "$destination"
+          echo "Testing on $device, iOS $runtime"
+          bazel test //Tests/ThreadDock:Tests --config=sim --features=swift.enable_testing --test_output=all \
+            --disk_cache="$HOME/.bazel_cache/disk" --repository_cache="$HOME/.bazel_cache/repository" \
+            --@rules_apple//apple/build_settings:ios_simulator_device="$device" \
+            --@rules_apple//apple/build_settings:ios_simulator_version="$runtime"
 
   # 构建产物出来后发 Release，挂上那一个 IPA。
   # 只在"手动触发且填了 tag_name"或"push 了 v* tag"时执行。

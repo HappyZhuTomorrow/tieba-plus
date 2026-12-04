@@ -157,13 +157,6 @@ extension TiebaFeedRowView {
     )
   }
 
-  /// 首图已解好的位图（无媒体/未加载 → nil）。列表侧写快照时取走，供详情页占位卡
-  /// 立刻顶上，避免"缩略图明明已显示、进帖却先是一片灰"。
-  var loadedThumbnailImage: UIImage? {
-    if !singleMediaView.isHidden, let image = singleMediaView.loadedImage { return image }
-    return stripItems.first { !$0.isHidden }?.loadedImage
-  }
-
   // MARK: - 媒体命中查询（列表侧点击分发用；本视图仍不装任何手势）
 
   /// 点位命中查询：行坐标（行视图坐标系）点 → 媒体下标 + 该图当前可见矩形（行坐标）。
@@ -237,10 +230,11 @@ extension TiebaFeedRowView {
     guard let model, !model.isTopBanner, model.showsMedia,
           model.media.indices.contains(index) else { return nil }
     guard model.mediaIsStrip || model.mediaIsGrid else {
-      return index == 0 ? singleMediaView.transitionSourceImage : nil
+      return index == 0 ? singleMediaView.loadedImage(for: model.media[index].url) : nil
     }
     guard stripItems.indices.contains(index) else { return nil }
-    return stripItems[index].transitionSourceImage
+    guard !stripItems[index].isHidden else { return nil }
+    return stripItems[index].loadedImage(for: model.media[index].url)
   }
 
   /// 行坐标点是否落在行内自管交互控件（右上角菜单钮）上：cell 的整卡点击

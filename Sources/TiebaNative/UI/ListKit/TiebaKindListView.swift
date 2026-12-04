@@ -49,6 +49,7 @@ public final class TiebaKindListContentView: UIView {
   }
 
   public private(set) var pageKey: String = ""
+  var threadSnapshot: TiebaThreadSnapshot?
 
   /// 缺页自愈出口（由 TiebaRowPageDriver 注册）：当前页在共享存储里已不存在
   ///（被别的屏的整页 LRU 挤掉）时回调一次，宿主用同一页键重推即可恢复。
@@ -270,7 +271,7 @@ public final class TiebaKindListContentView: UIView {
   /// 主贴工具栏或层主分隔线变化时，给仍在屏幕上的行重贴当前页的数据。
   func refreshPostRow(index: Int) {
     for case let cell as TiebaKindListPostCell in collectionView.visibleCells where cell.rowIndex == index {
-      cell.apply(pageKey: pageKey, index: index)
+      cell.apply(pageKey: pageKey, index: index, threadSnapshot: threadSnapshot)
     }
   }
 
@@ -946,7 +947,7 @@ public final class TiebaKindListContentView: UIView {
         self?.onPostEvent?(indexPath.item, event)
       }
       cell.applyPalette(self.palette)
-      cell.apply(pageKey: item.pageKey, index: item.index)
+      cell.apply(pageKey: item.pageKey, index: item.index, threadSnapshot: self.threadSnapshot)
       // 帖子行取不到模型会直接 isHidden（整行消失，看起来也是"空白"）→ 请宿主重推。
       // ⚠️ 必须走 postModel(at:)（内部过 subIndex），不能拿 item.index 直查度量：
       // 混合 kind 页里 subIndex != index，直查会让"cell 配置的模型"与"行高用的模型"
@@ -1404,13 +1405,11 @@ public final class TiebaKindListContentView: UIView {
 
   // MARK: 事件
 
-  /// 列表→详情已知数据快照（原 TweetCard 的 setThreadSnapshot）：帖子页首帧就能画出已加载过
-  /// 的标题/作者/摘要/首图，不必等首包。顺手把列表里已解好的首图位图带上——占位卡按卡片宽
-  /// 取图（与列表文本列宽不同，Nuke 缓存键也不同），不带就要先显示一片灰再跳图。
+  /// 记录被点卡片当前已加载的图片，供主贴按服务端图片地址匹配。
   private func writeThreadSnapshot(row: TiebaFeedRowModel, at indexPath: IndexPath) {
-    var snapshot = TiebaThreadSnapshot(row: row)
-    snapshot.thumbnailImage =
-      (collectionView.cellForItem(at: indexPath) as? TiebaKindListFeedCell)?.loadedThumbnailImage
+    let cell = collectionView.cellForItem(at: indexPath) as? TiebaKindListFeedCell
+    let displayed = cell?.displayedThreadID == row.threadId ? cell?.threadSnapshot : nil
+    let snapshot = displayed ?? TiebaThreadSnapshot(row: row)
     TiebaThreadSnapshots.set(snapshot)
   }
 
@@ -1462,7 +1461,11 @@ public final class TiebaKindListContentView: UIView {
       // 快照只在**这一次点击会进帖**时写：图/头像等分支不 push 帖子页，而快照没有失效点，
       // 写进去之后从通知/历史/搜索打开同帖会被 peek 命中——源卡已回收就配对失败走慢兜底，
       // 卡还活着则图片从屏下的旧卡位置飞入。
-      if hit.region == "card" { writeThreadSnapshot(row: row, at: indexPath) }
+      if hit.region == "card"
+        || (hit.region == "action" && hit.actionIndex == 0)
+        || (hit.region == "quote" && row.quoteThreadId == nil) {
+        writeThreadSnapshot(row: row, at: indexPath)
+      }
       if hit.region == "media", !row.media.isEmpty {
         if let cell = collectionView.cellForItem(at: indexPath) as? TiebaKindListFeedCell,
            let media = cell.mediaHit(at: point),
@@ -2230,43 +2233,28 @@ extension TiebaKindListContentView: UICollectionViewDataSourcePrefetching {
     guard !pageKey.isEmpty else { return [] }
     // UIScreen.main 自 iOS 26 起废弃：像素口径取本视图 trait 的 displayScale。
     let scale = max(traitCollection.displayScale, 1)
-    var seen = Set<String>()
+    var seen = Set<ImageCacheKey>()
     var requests: [ImageRequest] = []
-    // 目标像素口径与展示侧逐一对齐（feed=fitProcessor，simple/post=resizeProcessor）。
+    func appendRequest(_ request: ImageRequest?) {
+      guard let request, seen.insert(TiebaNuke.pipeline.cache.makeImageCacheKey(for: request)).inserted else { return }
+      requests.append(request)
+    }
     func append(_ url: URL?, maxPixel: CGFloat, mode: TiebaNuke.Mode) {
       guard let url, maxPixel > 0 else { return }
-      let secure = TiebaNuke.secureURL(url)
-      let key = "\(secure.absoluteString)#\(maxPixel)#\(mode)"
-      guard seen.insert(key).inserted else { return }
       let pixel = CGSize(width: maxPixel, height: maxPixel)
-      requests.append(
-        ImageRequest(
-          url: secure,
-          processors: [
-            mode == .fit
-              ? TiebaNuke.fitProcessor(targetPixelSize: pixel)
-              : TiebaNuke.resizeProcessor(targetPixelSize: pixel),
-          ]
-        )
-      )
+      let processor = mode == .fit
+        ? TiebaNuke.fitProcessor(targetPixelSize: pixel)
+        : TiebaNuke.resizeProcessor(targetPixelSize: pixel)
+      appendRequest(ImageRequest(url: TiebaNuke.secureURL(url), processors: [processor]))
     }
     /// 显示档预取：与展示侧（tiebaPostLoadDisplayImage）传入同一组参数 ⇒ 同一
     /// 处理器 ⇒ 同一缓存键；尺寸/圆角不同就是另一次解码，不能只按 URL 去重。
     /// URL 不加工（显示档 = 服务端原样字段；CDN 的 sign 绑定变换段，改写会被
     /// 打回占位图，见 TiebaNuke「GIF 三档」注）。
-    /// - Parameter fit: true = 单图 **fit 档**（`TiebaNuke.fitDisplayProcessor`，与展示侧
-    ///   `loadFitDisplay` 同参 ⇒ 同处理器 ⇒ 同缓存键）；false = 图片带/头像的 **fill 档**。
-    ///   两档是不同处理器、不同缓存键，必须各按展示侧的口径预取 —— 混用等于预取整趟白做，
-    ///   而且 fill 位图会以展示永不查询的键挤占内存缓存。
-    func appendDisplay(_ url: URL?, size: CGSize, radius: CGFloat, fit: Bool = false) {
+    func appendDisplay(_ url: URL?, size: CGSize, radius: CGFloat) {
       guard let url, size.width > 1, size.height > 1 else { return }
-      let secure = TiebaNuke.secureURL(url)
-      let key = "\(secure.absoluteString)#\(fit ? "fit" : "display")#\(Int(size.width))x\(Int(size.height))#\(radius)"
-      guard seen.insert(key).inserted else { return }
-      let processor: any ImageProcessing = fit
-        ? TiebaNuke.fitDisplayProcessor(targetSize: size, cornerRadius: radius, scale: scale)
-        : TiebaNuke.displayProcessor(targetSize: size, cornerRadius: radius, scale: scale)
-      requests.append(ImageRequest(url: secure, processors: [processor]))
+      let processor = TiebaNuke.displayProcessor(targetSize: size, cornerRadius: radius, scale: scale)
+      appendRequest(ImageRequest(url: TiebaNuke.secureURL(url), processors: [processor]))
     }
     for path in indexPaths {
       switch kind(at: path.item, pageKey: pageKey) {
@@ -2274,42 +2262,9 @@ extension TiebaKindListContentView: UICollectionViewDataSourcePrefetching {
         guard let row = feedModel(at: path.item), !row.isTopBanner else { continue }
         append(row.avatarURL, maxPixel: TiebaFeedRowLayout.avatarSize * scale, mode: .fit)
         if row.showsMedia {
-          if row.mediaIsStrip || row.mediaIsGrid {
-            // 带的显示目标 = 帧计划里那一格的真实尺寸（与展示侧 loadDisplay 同口径）。
-            // **只预取初始窗口**（可见 + 2 格，口径同 TiebaFeedRowView.extendStripLoadWindow）：
-            // 展示侧已经改成懒加载，这里若仍预取全部 9 张，等于把省下的解码又做了一遍。
-            // 网格没有横向滚动，stripPrefetchRange 会把 6 格全算进窗口，正好一次取完。
-            let cellRadius: CGFloat = row.mediaIsGrid ? TiebaPostRowLayout.imageRadius : 0
-            for index in stripPrefetchRange(row) {
-              let media = row.media[index]
-              appendDisplay(
-                media.url,
-                size: row.plan.mediaItemFrames[index].size,
-                radius: cellRadius
-              )
-            }
-          } else {
-            // 改前症状：这里调的是 fill 档 appendDisplay，而展示侧单图走 loadFitDisplay（fit 档）
-            // ⇒ 两键永不相等：预取整趟「下载→解码→fill 裁切→烘焙」白做，fill 位图还以展示永不
-            // 查询的键塞进内存缓存。旧注释自称「同参数 ⇒ 同缓存键」，与实现相反。
-            // 改后行为：单图支按 fit 档预取，尺寸取与展示侧**同一来源** row.bodyColumnWidth，
-            // 圆角同为 16 ⇒ 处理器与缓存键都与展示侧一致。
-            let columnWidth = row.bodyColumnWidth
-            let height = row.singleMediaHeight ?? 0
-            if let url = row.media.first?.url, height > 0 {
-              appendDisplay(
-                url,
-                size: CGSize(width: columnWidth, height: height),
-                radius: TiebaListAppearance.cardRadius,
-                fit: false
-              )
-            } else {
-              append(
-                row.media.first?.url ?? row.videoPosterURL,
-                maxPixel: max(height, columnWidth) * scale,
-                mode: .fit
-              )
-            }
+          let indexes = row.mediaIsStrip || row.mediaIsGrid ? stripPrefetchRange(row) : 0..<1
+          for index in indexes {
+            appendRequest(row.mediaRequest(at: index, scale: scale))
           }
         }
         if row.showsForumChip {
@@ -2323,17 +2278,8 @@ extension TiebaKindListContentView: UICollectionViewDataSourcePrefetching {
         guard let row = postModel(at: path.item), !row.imagesHidden,
               row.preferences.imageLoadType != "all_no" else { continue }
         append(row.avatarURL, maxPixel: row.plan.avatarFrame.width * scale, mode: .fill)
-        guard let imagesFrame = row.plan.imagesFrame else { continue }
-        let single = row.images.count == 1
-        let shown = row.images.prefix(TiebaPostRowLayout.maxImages)
-        for (index, image) in shown.enumerated() {
-          let frame = single || !row.plan.imageItemFrames.indices.contains(index)
-            ? imagesFrame
-            : row.plan.imageItemFrames[index]
-          guard let url = row.preferences.displayURL(for: image) else {
-            continue
-          }
-          appendDisplay(url, size: frame.size, radius: TiebaPostRowLayout.imageRadius)
+        for (image, frame) in zip(row.images, row.plan.imageItemFrames) {
+          appendDisplay(row.preferences.displayURL(for: image), size: frame.size, radius: TiebaPostRowLayout.imageRadius)
         }
       case .simple, .none:
         guard let row = simpleModel(at: path.item) else { continue }

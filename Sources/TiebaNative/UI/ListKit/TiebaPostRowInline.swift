@@ -139,24 +139,26 @@ func tiebaPostLoadDisplayImage(
   cornerRadius: CGFloat,
   scale: CGFloat,
   into imageView: UIImageView,
+  placeholder: UIImage? = nil,
   transition: Bool = false
 ) {
   guard let url, targetSize.width > 1, targetSize.height > 1 else {
+    cancelRequest(for: imageView)
     imageView.image = nil
     return
   }
-  loadImage(
-    with: TiebaNuke.secureURL(url),
-    options: TiebaNuke.options(
-      processor: TiebaNuke.displayProcessor(
-        targetSize: targetSize,
-        cornerRadius: cornerRadius,
-        scale: scale
-      ),
-      transition: transition
-    ),
-    into: imageView
-  )
+  let processor = TiebaNuke.displayProcessor(targetSize: targetSize, cornerRadius: cornerRadius, scale: scale)
+  var options = TiebaNuke.options(processor: processor, transition: transition && placeholder == nil)
+  if let placeholder {
+    // Nuke 会在视图上保存 options。让视图直接持有预览，详情图替换后即可释放。
+    imageView.contentMode = .scaleAspectFit
+    imageView.image = placeholder
+    options.isPrepareForReuseEnabled = false
+  } else {
+    imageView.contentMode = .scaleAspectFill
+  }
+  options.contentModes = .init(success: .scaleAspectFill, failure: .scaleAspectFit, placeholder: .scaleAspectFit)
+  loadImage(with: TiebaNuke.secureURL(url), options: options, into: imageView)
 }
 
 /// 单图 fit 显示档（aspectFit 视图专用）：fit 缩放 + 圆角烘焙进位图（见
@@ -216,9 +218,8 @@ func tiebaLoadGifImage(
   into view: TiebaGIFImageView,
   isStale: @escaping @MainActor () -> Bool
 ) {
-  // 换图前释放上一个 GIF 的帧缓冲：play() 内部也会先 recycle()，这里显式再调一次
-  // 是为了**换图失败/被取消**的路径也不会留下上一个 GIF 的帧（早退分支不走 play）。
-  view.prepareForGIFReuse()
+  // 同一张图从静态预览升级到动图，下载期间保留当前首帧。
+  view.gifPlayer.recycle()
   view.clipsToBounds = true
   let key = ObjectIdentifier(view)
   tiebaGifLoadToken &+= 1
@@ -242,8 +243,11 @@ func tiebaLoadGifImage(
     defer { if tiebaGifLoads[key]?.token == token { tiebaGifLoads[key] = nil } }
     guard
       let response = try? await imageTask.response,
-      let view, !isStale()
+      let view, tiebaGifLoads[key]?.token == token, !isStale()
     else { return }
+    // 静态显示档可能比动图晚到；从此由 GIF 独占该视图。
+    cancelRequest(for: view)
+    view.contentMode = contentMode
     view.image = response.container.image
     guard let data = response.container.data else { return }
     // 首帧静态底已经赋值（上面一行），把它**当第 0 帧交给播放器**：否则播放器会为了

@@ -178,8 +178,10 @@ final class TiebaKindListFeedCell: UICollectionViewCell {
     rowView.palette = palette
   }
 
-  /// 首图已解好的位图（列表→详情快照用，见 TiebaFeedRowView.loadedThumbnailImage）。
-  var loadedThumbnailImage: UIImage? { rowView.loadedThumbnailImage }
+  var threadSnapshot: TiebaThreadSnapshot? {
+    guard let row = rowView.model else { return nil }
+    return TiebaThreadSnapshot(row: row, thumbnailAt: rowView.mediaImage(at:))
+  }
 
   func playEntrance(index: Int) {
     rowView.playEntranceAnimation(index: index)
@@ -267,9 +269,9 @@ final class TiebaKindListPostCell: UICollectionViewCell {
     fatalError("init(coder:) is not supported")
   }
 
-  func apply(pageKey: String, index: Int) {
+  func apply(pageKey: String, index: Int, threadSnapshot: TiebaThreadSnapshot?) {
     rowIndex = index
-    rowView.apply(pageKey: pageKey, index: index)
+    rowView.apply(pageKey: pageKey, index: index, threadSnapshot: threadSnapshot)
   }
 
   func applyPalette(_ palette: TiebaSimpleRowPalette) {

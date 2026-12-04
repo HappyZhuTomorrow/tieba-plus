@@ -10,3 +10,21 @@ enum TiebaImageURL {
     return URL(string: upgraded)
   }
 }
+
+/// 只用于把屏上缩略图配给同一张照片。Nuke 下载、缓存和原图操作始终使用完整 URL。
+enum TiebaImagePreviewKey: Hashable {
+  case url(URL)
+  case forumPicture(String)
+
+  init(_ url: URL) {
+    let id = url.deletingPathExtension().lastPathComponent
+    if let host = url.host?.lowercased(), Self.forumImageHosts.contains(host), url.path.hasPrefix("/forum/"),
+       [32, 40].contains(id.utf8.count), id.allSatisfy({ $0.isASCII && $0.isHexDigit }) {
+      self = .forumPicture(id.lowercased())
+    } else {
+      self = .url(url)
+    }
+  }
+
+  private static let forumImageHosts = ["tiebapic.baidu.com", "imgsrc.baidu.com", "imgsa.baidu.com"]
+}

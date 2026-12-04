@@ -232,7 +232,7 @@ public final class TiebaAppBootstrap {
     NotificationCenter.default.addObserver(
       forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
     ) { _ in
-      TiebaNuke.clearCaches()
+      TiebaNuke.pipeline.cache.removeAll(caches: .memory)
       MainActor.assumeIsolated {
         TiebaFeedRowTextCanvas.invalidateCache()
         TiebaGIFPlayer.purgeFrameCachesForMemoryWarning()

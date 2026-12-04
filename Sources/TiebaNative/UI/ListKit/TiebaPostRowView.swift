@@ -145,7 +145,7 @@ final class TiebaPostRowView: UIView {
 
   // MARK: 配置
 
-  func apply(pageKey: String, index: Int) {
+  func apply(pageKey: String, index: Int, threadSnapshot: TiebaThreadSnapshot?) {
     guard let model = TiebaPostRowMetrics.shared.row(pageKey: pageKey, index: index) else {
       self.model = nil
       appliedModel = nil
@@ -153,7 +153,7 @@ final class TiebaPostRowView: UIView {
       return
     }
     isHidden = false
-    apply(model: model)
+    apply(model: model, threadSnapshot: threadSnapshot)
     if let frame = model.plan.contextDividerFrame {
       contextDivider.frame = frame
       contextDivider.isHidden = TiebaPostRowMetrics.shared.rowCount(pageKey: pageKey) <= 1
@@ -162,7 +162,7 @@ final class TiebaPostRowView: UIView {
     }
   }
 
-  func apply(model: TiebaPostRowModel) {
+  private func apply(model: TiebaPostRowModel, threadSnapshot: TiebaThreadSnapshot?) {
     // 同一个模型实例重复 apply（点赞/页脚变化引起的可见行重配）不必重贴：正文重新贴一次
     // 就是一次完整排版（TextNode 的 CoreText 排版），是这行最贵的一笔；主题色变
     // 走 applyPalette 另一条路。换行/换模型/reuse 都会让 token 失配。
@@ -366,7 +366,7 @@ final class TiebaPostRowView: UIView {
       )
     }
 
-    layoutImages(model: model, plan: plan)
+    layoutImages(model: model, plan: plan, threadSnapshot: threadSnapshot)
     layoutMedia(model: model, plan: plan)
     videoPlaceholderView.isHidden = plan.videoPlaceholderFrame == nil
     if let frame = plan.videoPlaceholderFrame, let placeholder = model.videoPlaceholder {
@@ -772,9 +772,21 @@ final class TiebaPostRowView: UIView {
     avatarView?.configure(url: model.avatarURL?.absoluteString ?? "", initial: model.nameText)
   }
 
-  private func layoutImages(model: TiebaPostRowModel, plan: TiebaPostRowPlan) {
+  private func layoutImages(model: TiebaPostRowModel, plan: TiebaPostRowPlan, threadSnapshot: TiebaThreadSnapshot?) {
     imageScrollView.isHidden = plan.imagesFrame == nil
     layoutImagePlaceholders(model: model, plan: plan)
+    let mountedCap = plan.imageItemFrames.count
+    let shownCount = plan.imagesFrame == nil || model.imagesHidden ? 0 : min(model.images.count, mountedCap)
+    while imageViews.count > shownCount {
+      let view = imageViews.removeLast()
+      let key = ObjectIdentifier(view)
+      gifProbeGenerations.removeValue(forKey: key)
+      gifBadges.removeValue(forKey: key)?.removeFromSuperview()
+      cancelRequest(for: view)
+      tiebaCancelGifLoad(view)
+      view.prepareForGIFReuse()
+      view.removeFromSuperview()
+    }
     guard let frame = plan.imagesFrame, !model.imagesHidden else {
       imageBadge.isHidden = true
       return
@@ -786,14 +798,6 @@ final class TiebaPostRowView: UIView {
     imageScrollView.isScrollEnabled = contentWidth > frame.width
     if !imageScrollView.isScrollEnabled && imageScrollView.contentOffset != .zero {
       imageScrollView.contentOffset = .zero
-    }
-    let mountedCap = plan.imageItemFrames.count
-    let shownCount = min(model.images.count, mountedCap)
-    while imageViews.count > shownCount {
-      let view = imageViews.removeLast()
-      cancelRequest(for: view)
-      view.prepareForGIFReuse()
-      view.removeFromSuperview()
     }
     while imageViews.count < shownCount {
       let view = TiebaGIFImageView()
@@ -812,16 +816,6 @@ final class TiebaPostRowView: UIView {
     let scale = max(traitCollection.displayScale, 1)
     let single = model.images.count == 1
     for (index, view) in imageViews.enumerated() {
-      guard index < shownCount else {
-        view.isHidden = true
-        // 在途请求一并取消（复用纪律，见 prepareForReuse）。
-        cancelRequest(for: view)
-        // prepareForGIFReuse() = 停表 + 真释放帧缓存 + 清 image：比老的 stopAnimatingGIF()
-        // 多做"释放"这一步，而这里的语义正需要释放（视图要隐藏并换图）。
-        view.prepareForGIFReuse()
-        TiebaHeroTransition.clear(view)
-        continue
-      }
       view.isHidden = false
       view.frame = single
         ? CGRect(origin: .zero, size: frame.size)
@@ -836,8 +830,10 @@ final class TiebaPostRowView: UIView {
       }
       let image = model.images[index]
       view.backgroundColor = model.palette.placeholder
+      tiebaCancelGifLoad(view)
       if model.preferences.imageLoadType == "all_no" {
         // 不加载图片：停表 + 释放帧缓存 + 清图（老的 stopAnimatingGIF 只停表，帧还留着）。
+        cancelRequest(for: view)
         view.prepareForGIFReuse()
       } else {
         // 只**暂停**：新显示档还没到，先让上一帧留在屏幕上，避免中间空一帧闪一下
@@ -852,6 +848,7 @@ final class TiebaPostRowView: UIView {
           cornerRadius: TiebaPostRowLayout.imageRadius,
           scale: scale,
           into: view,
+          placeholder: threadSnapshot?.thumbnail(for: image),
           transition: true
         )
         probeAndPlayGIF(

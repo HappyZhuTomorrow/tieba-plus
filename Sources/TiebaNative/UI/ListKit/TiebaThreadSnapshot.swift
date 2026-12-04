@@ -1,5 +1,4 @@
-// 帖级快照（原 src/utils/threadSnapshot.ts）：列表→详情携带已知数据，帖子页首帧
-// 显示"已知主贴区（标题/作者/摘要/首图）"，不等首包（iOS News 同款状态转场）。
+// 列表→详情携带已知的吧信息和已显示的缩略图。
 //
 // 原生语义 = 一次性交付：点卡片写入、帖子页首帧按同 id 消费一次即失效。不需要 TTL，
 // 也不在 id 不符时清缓存——交付窗口只有"点击到下一屏首帧"，一次消费即无残留。
@@ -15,10 +14,22 @@ struct TiebaThreadSnapshot {
   var imageURL: URL?
   var imageWidth = 0.0
   var imageHeight = 0.0
-  /// 列表里**已经解好并显示中**的缩略图位图。占位卡的图按卡片宽取图（与列表行
-  /// 文本列宽不同 ⇒ Nuke 缓存键不同），重新下载解码期间若没有它就只剩灰底
-  ///（用户 2026-09-19 报的"明明缩略图已加载好，进帖一片灰"）。
-  var thumbnailImage: UIImage?
+  private struct Preview {
+    weak var image: UIImage?
+  }
+  // 列表或 Nuke 释放位图后，这份导航快照也随之放手。
+  private var previews: [TiebaImagePreviewKey: Preview] = [:]
+  var thumbnailImage: UIImage? { imageURL.flatMap { previews[TiebaImagePreviewKey($0)]?.image } }
+
+  func thumbnail(for image: TiebaThreadImage) -> UIImage? {
+    guard !previews.isEmpty else { return nil }
+    for raw in [image.src, image.originSrc, image.bigSrc] {
+      if let url = TiebaRowDict.sanitizedURL(raw), let preview = previews[TiebaImagePreviewKey(url)]?.image {
+        return preview
+      }
+    }
+    return nil
+  }
   /// 卡片所属吧：顶栏右侧的吧按钮在首包落地前就靠它画（否则按钮"突然"出现，
   /// 用户 2026-09-25 实证）。深链无快照时仍等首包。
   var forumName = ""
@@ -27,7 +38,7 @@ struct TiebaThreadSnapshot {
 
 extension TiebaThreadSnapshot {
   /// 信息流卡片行 → 快照（点卡片时写入；与 JS 的 setThreadSnapshot(thread) 同源）。
-  init(row: TiebaFeedRowModel) {
+  init(row: TiebaFeedRowModel, thumbnailAt: (Int) -> UIImage? = { _ in nil }) {
     self.init()
     id = row.threadId
     title = row.titleText
@@ -40,6 +51,13 @@ extension TiebaThreadSnapshot {
     imageHeight = image?.height ?? 0
     forumName = row.forumName
     forumAvatarURL = row.forumAvatarURL
+    for (index, media) in row.media.prefix(TiebaFeedRowLayout.maxImagesPerRow).enumerated() {
+      guard let thumbnail = thumbnailAt(index) else { continue }
+      let preview = Preview(image: thumbnail)
+      for url in [media.url, media.originURL, media.animatedURL].compactMap({ $0 }) {
+        previews[TiebaImagePreviewKey(url)] = preview
+      }
+    }
   }
 }
 

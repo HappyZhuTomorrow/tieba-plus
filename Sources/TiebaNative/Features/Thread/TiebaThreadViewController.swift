@@ -112,7 +112,8 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
     applyPalette()
     installSharedSubviews()
     // 进帖直接显示骨架屏（需求）：不再用列表快照预渲染"已知主贴卡"。
-    // knownSnapshot 仅保留给右上角吧名首帧展示（见 forumBarItems）。
+    // 主贴数据到达时，按图片地址复用源卡片里已经显示的缩略图。
+    list.threadSnapshot = knownSnapshot
     configureSharedList()
     // 帖子行的 conversation 分隔由 TiebaPostRowPlan 统一画（回复从 body 列起笔），
     // 关闭列表的卡片档行距缝隙，避免双分隔/灰带。

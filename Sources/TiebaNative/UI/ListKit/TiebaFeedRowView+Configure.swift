@@ -358,7 +358,6 @@ extension TiebaFeedRowView {
           height: max(countSize.height, 16)
         )
       }
-      let cellRadius: CGFloat = model.mediaIsGrid ? TiebaPostRowLayout.imageRadius : 0
       for (index, item) in stripItems.enumerated() {
         guard index < shown else {
           item.isHidden = true
@@ -371,7 +370,7 @@ extension TiebaFeedRowView {
           media: media,
           isVideoPoster: false,
           remainingCount: index == shown - 1 ? model.media.count - shown : 0,
-          cornerRadius: cellRadius,
+          cornerRadius: model.mediaCornerRadius,
           contentMode: .scaleAspectFill,
           imageContextMenu: model.showsImageContextMenu,
           contextMenuIndex: index,
@@ -389,14 +388,13 @@ extension TiebaFeedRowView {
       }
     } else {
       let media = model.media.first
-      let url = media?.url ?? model.videoPosterURL
       singleMediaView.isHidden = false
       singleMediaView.palette = palette
       singleMediaView.configure(
         media: media,
         isVideoPoster: model.showsVideoPoster,
         remainingCount: 0,
-        cornerRadius: TiebaListAppearance.cardRadius, // Radius.card - 4（MediaPager mediaWrap）
+        cornerRadius: model.mediaCornerRadius,
         contentMode: .scaleAspectFill,
         imageContextMenu: model.showsImageContextMenu,
         contextMenuIndex: 0,
@@ -406,22 +404,7 @@ extension TiebaFeedRowView {
       // 进帖转场：单图即首图。
       TiebaHeroTransition.markImage(singleMediaView.heroImageView, threadId: model.threadId)
       if !isSameRow {
-        let height = model.singleMediaHeight ?? 0
-        if height > 0 {
-          // fit 显示档：位图 = 显示框像素 + 圆角烘焙（容器已去 clipsToBounds）。
-          // 半径与上方 configure(cornerRadius: 16) 同源（Radius.card - 4）。
-          singleMediaView.loadDisplay(
-            url: url,
-            targetSize: CGSize(width: model.bodyColumnWidth, height: height),
-            cornerRadius: TiebaListAppearance.cardRadius,
-            scale: scale
-          )
-        } else {
-          singleMediaView.load(
-            url: url,
-            maxPixel: model.geometry.contentWidth * scale
-          )
-        }
+        singleMediaView.load(model.mediaRequest(at: 0, scale: scale))
       }
     }
   }
@@ -591,13 +574,7 @@ extension TiebaFeedRowView {
             stripItems.indices.contains(index),
             model.media.indices.contains(index)
       else { continue }
-      let media = model.media[index]
-      stripItems[index].loadDisplay(
-        url: media.url,
-        targetSize: frames[index].size,
-        cornerRadius: 0,
-        scale: scale
-      )
+      stripItems[index].load(model.mediaRequest(at: index, scale: scale))
     }
   }
 }

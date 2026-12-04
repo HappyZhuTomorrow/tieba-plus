@@ -16,8 +16,7 @@ final class TiebaFeedRowMediaItemView: UIView {
 
   /// 进帖转场的图片配对用（同模块内部）：媒体项不持有 threadId，由行视图下发 id。
   var heroImageView: UIView { imageView }
-  /// 当前已解好的位图（列表→详情快照把它带给占位卡，避免进帖先显示灰底）。
-  var loadedImage: UIImage? { imageView.image }
+  private var requestedURL: URL?
   private let longBadge = TiebaFeedRowBadgeView(text: "长图", systemImage: "arrow.down")
   private let gifBadge = TiebaFeedRowBadgeView(text: "GIF", systemImage: nil, backgroundless: true)
 
@@ -97,6 +96,7 @@ final class TiebaFeedRowMediaItemView: UIView {
     moreLabel.text = nil
     contextMenuEnabled = false
     syncContextMenuInteraction()
+    requestedURL = nil
     fullURL = nil
     gifProbeCandidates = []
     pixelWidth = 0
@@ -104,7 +104,10 @@ final class TiebaFeedRowMediaItemView: UIView {
   }
 
   /// 转场源图 = 自身 imageView 里那张已加载的图（无图返回 nil）。
-  var transitionSourceImage: UIImage? { imageView.image }
+  func loadedImage(for url: URL?) -> UIImage? {
+    guard let url, requestedURL == TiebaNuke.secureURL(url) else { return nil }
+    return imageView.image
+  }
 
   /// 长按菜单开关：只在启用时挂 UIContextMenuInteraction（关闭态零手势开销）。
   private func syncContextMenuInteraction() {
@@ -191,31 +194,9 @@ final class TiebaFeedRowMediaItemView: UIView {
     }
   }
 
-  func load(url: URL?, maxPixel: CGFloat) {
-    tiebaLoadRowImage(url: url, maxPixel: maxPixel, into: imageView)
-  }
-
-  /// 显示档取图：位图按视图尺寸裁切（cover）+ 圆角烘焙，尺寸与清晰度都对齐显示框。
-  func loadDisplay(url: URL?, targetSize: CGSize, cornerRadius: CGFloat, scale: CGFloat) {
-    tiebaPostLoadDisplayImage(
-      url,
-      targetSize: targetSize,
-      cornerRadius: cornerRadius,
-      scale: scale,
-      into: imageView
-    )
-  }
-
-  /// 单图 fit 显示档：fit 缩放 + 圆角烘焙（见 TiebaNuke.fitDisplayProcessor），
-  /// 配合容器 clipsToBounds = false 去掉每帧离屏合成。
-  func loadFitDisplay(url: URL?, targetSize: CGSize, cornerRadius: CGFloat, scale: CGFloat) {
-    tiebaLoadFitDisplayImage(
-      url,
-      targetSize: targetSize,
-      cornerRadius: cornerRadius,
-      scale: scale,
-      into: imageView
-    )
+  func load(_ request: ImageRequest?) {
+    requestedURL = request?.url
+    loadImage(with: request, options: TiebaNuke.options(processor: nil), into: imageView)
   }
 
   override func layoutSubviews() {

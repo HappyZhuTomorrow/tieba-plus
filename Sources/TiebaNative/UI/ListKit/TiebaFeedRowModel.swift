@@ -5,6 +5,7 @@
 
 /// 行内一张图片（绘制 + 长按菜单的输入）。
 import UIKit
+import Nuke
 
 public nonisolated struct TiebaFeedRowMedia: Sendable {
   /// 卡片显示档（服务端 big_pic，对 GIF 即 g=0 静态压缩档——CDN 的 sign 绑定
@@ -98,6 +99,38 @@ public nonisolated final class TiebaFeedRowModel: @unchecked Sendable {
   public let mediaIsGrid: Bool
   public let showsVideoPoster: Bool
   public let showsMedia: Bool
+
+  @MainActor var mediaCornerRadius: CGFloat {
+    if mediaIsStrip { return 0 }
+    return mediaIsGrid ? TiebaPostRowLayout.imageRadius : TiebaListAppearance.cardRadius
+  }
+
+  /// 图片预取和上屏共用同一个请求，尺寸、圆角和像素倍率都参与 Nuke 缓存键。
+  @MainActor
+  func mediaRequest(at index: Int, scale: CGFloat) -> ImageRequest? {
+    guard showsMedia, index >= 0 else { return nil }
+    let url: URL?
+    let size: CGSize
+    if mediaIsStrip || mediaIsGrid {
+      guard plan.mediaItemFrames.indices.contains(index), media.indices.contains(index) else { return nil }
+      url = media[index].url
+      size = plan.mediaItemFrames[index].size
+    } else {
+      guard index == 0 else { return nil }
+      url = media.first?.url ?? videoPosterURL
+      size = CGSize(width: bodyColumnWidth, height: singleMediaHeight ?? 0)
+    }
+    guard let url else { return nil }
+    let processor: any ImageProcessing
+    if size.height > 0 {
+      guard size.width > 1, size.height > 1 else { return nil }
+      processor = TiebaNuke.displayProcessor(targetSize: size, cornerRadius: mediaCornerRadius, scale: scale)
+    } else {
+      let pixels = geometry.contentWidth * scale
+      processor = TiebaNuke.fitProcessor(targetPixelSize: CGSize(width: pixels, height: pixels))
+    }
+    return ImageRequest(url: TiebaNuke.secureURL(url), processors: [processor])
+  }
 
   // ── 转发引用帖（TweetCard.tsx:470-488）──
   public let quoteForumText: String?

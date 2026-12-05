@@ -78,6 +78,11 @@ final class TiebaForumSplitViewController: UIViewController, TiebaNativeScreen {
     return forumVC.screenTitle
   }
 
+  var screenBackTitle: String? {
+    let name = forumVC.forumName.trimmingCharacters(in: .whitespacesAndNewlines)
+    return name.isEmpty ? nil : "\(name)吧"
+  }
+
   var screenRightBarItems: [UIBarButtonItem]? {
     updateSplitModeItemAppearance()
     guard hasDetail else {

@@ -58,27 +58,27 @@ public enum TiebaRouteTable {
   /// 而不是继续往这个数组里 append。
   nonisolated(unsafe) public static let entries: [TiebaRouteEntry] = [
     // ── tab 根屏 ──（标题由各屏自绘，chrome = .hidden）
-    entry("index", title: "", chrome: .hidden, tabIndex: 1),
-    entry("explore", title: "", chrome: .hidden, tabIndex: 0),
-    entry("notifications", title: "", chrome: .hidden, tabIndex: 2),
-    entry("profile", title: "", chrome: .hidden, tabIndex: 3),
+    entry("index", title: "进吧", chrome: .hidden, tabIndex: 1),
+    entry("explore", title: "首页", chrome: .hidden, tabIndex: 0),
+    entry("notifications", title: "消息", chrome: .hidden, tabIndex: 2),
+    entry("profile", title: "我的", chrome: .hidden, tabIndex: 3),
     entry("search/dock", title: "搜索", tabIndex: TiebaTabIndex.search),
 
     // ── 压栈页 ──
-    entry("forum/[name]", title: ""),
+    entry("forum/[name]", title: "贴吧"),
     entry("forum/[name]/detail", title: "吧详情"),
     entry("forum/[name]/bawu", title: "吧务团队"),
     entry("forum/[name]/members", title: "吧成员"),
     entry("forum/[name]/rules", title: "吧规"),
     entry("forum/[name]/search", title: "吧内搜索"),
-    entry("thread/[id]", title: ""),
+    entry("thread/[id]", title: "帖子详情"),
     entry("thread/[id]/subposts", title: "楼中楼", presentation: .subpostsPanel),
     entry("search/index", title: "搜索"),
-    entry("user/[uid]", title: ""),
+    entry("user/[uid]", title: "用户主页"),
     entry("im/chat/[uid]", title: "私信"),
     entry("history", title: "浏览记录"),
     entry("threadstore", title: "我的收藏"),
-    entry("webview", title: "", chrome: .hidden),
+    entry("webview", title: "网页", chrome: .hidden),
     entry("topic/[id]", title: "话题"),
     entry("settings/index", title: "设置"),
     entry("settings/theme", title: "个性化"),
@@ -105,7 +105,7 @@ public enum TiebaRouteTable {
     ),
     entry(
       "thread/[id]/more",
-      title: "",
+      title: "更多操作",
       presentation: .sheet(detents: [0.3, 0.55, 0.9], grabber: true, cornerRadius: 28),
       chrome: .hidden
     ),

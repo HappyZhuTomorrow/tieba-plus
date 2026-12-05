@@ -4,7 +4,7 @@ load("@rules_swift//swift:swift_library.bzl", "swift_library")
 swift_library(
     name = "ThreadDockTests",
     testonly = True,
-    srcs = ["ThreadDockTests.swift"],
+    srcs = ["NavigationHistoryTests.swift", "ThreadDockTests.swift"],
     deps = ["//Sources/TiebaNative:TiebaNative"],
 )
 

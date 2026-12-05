@@ -1,21 +1,20 @@
 import UIKit
 
-// 原生导航壳：窗口根一条只做容器的 UINavigationController +
+// 原生导航壳：窗口根一条 UINavigationController +
 // TiebaMainTabBarController（手机 = 底部 tab 栏，iPad = 可折叠侧边栏）+
 // 每屏一个宿主 VC。替掉 react-native-screens 的原生栈与 expo-router 的文件路由。
 //
 // 结构：
-//   window.rootViewController = TiebaRootNavigationController  ← 容器栈，自身不压栈
+//   window.rootViewController = TiebaRootNavigationController  ← 紧凑布局在这里压栈
 //     └── [0] TiebaMainTabBarController
-//               ├── Tab0 关注 → TiebaRootNavigationController → 宿主(index)
-//               ├── Tab1 动态 → 同上 → …(explore)
+//               ├── Tab0 首页 → TiebaRootNavigationController → 宿主(explore)
+//               ├── Tab1 进吧 → 同上 → …(index)
 //               ├── Tab2 消息 → 同上 → …(notifications)
-//               └── Tab3 我的 → 同上 → …(profile)
+//               ├── Tab3 我的 → 同上 → …(profile)
+//               └── Tab4 搜索 → 同上 → …(search/dock)
 //
-// ⚠️ 每个 tab 一条**自己的**导航栈（不再是"全 App 一条根栈、压栈页盖住底栏"）：
-// iPad 侧边栏形态下内容区只占侧边栏右侧，压栈页若盖住侧边栏就等于把导航入口
-// 一起盖掉。分栈后 push 只换内容区。代价是切 tab 不再共享堆栈——这是 iPad 的
-// 常规交互。外层容器栈恒定只有一个 VC，仅为保住 statusBarStyle 链路与顶栏扫描。
+// 宽屏布局在选中 tab 的导航栈里压栈，紧凑布局在外层容器栈里压栈以盖住底栏。
+// 外层栈的根页面是 tab 控制器，它在压栈前从当前页面取得系统返回菜单使用的标题。
 
 // TiebaChromeTheme 已下移到 Core/TiebaChromeTheme.swift（依赖倒置：UI/设置表单
 // 等下层都要读主题，不能反向依赖 App 层的导航器）。本文件只留壳。
@@ -443,7 +442,7 @@ public final class TiebaRouteHostViewController: UIViewController {
     self.hostId = hostId
     self.nativeChild = nativeChild
     super.init(nibName: nil, bundle: nil)
-    applyRouteChrome()
+    navigationItem.backButtonDisplayMode = .minimal
     syncNativeScreenChrome()
   }
 
@@ -477,26 +476,6 @@ public final class TiebaRouteHostViewController: UIViewController {
     syncNativeScreenChrome()
   }
 
-  private func applyRouteChrome() {
-    let entry = TiebaRouteTable.entry(named: route.name)
-    switch entry?.chrome ?? .standard {
-    case .hidden:
-      navigationItem.title = ""
-      // 栏隐藏由 TiebaNavigator 在 push 时逐屏设置（UINavigationController
-      // 的 setNavigationBarHidden 是整条栈级别的，不能按屏声明）。
-      break
-    case .standard:
-      navigationItem.title = entry?.title ?? ""
-      // 只要箭头：上一屏标题不进返回按钮（'minimal' 语义）。
-      navigationItem.backButtonDisplayMode = .minimal
-    }
-  }
-
-  /// 屏幕标题（可被外部覆盖，如吧页标题要等吧名解析出来）。
-  func setTitle(_ title: String) {
-    navigationItem.title = title
-  }
-
   /// 把原生子页声明的标题/状态栏字色落到宿主上，并把应用主题的深浅强制进它的
   /// 视图树。主题变化时由 TiebaNavigator.applyTheme 再调一次。
   ///
@@ -511,7 +490,14 @@ public final class TiebaRouteHostViewController: UIViewController {
   func syncNativeScreenChrome() {
     let child = nativeChild
     child.overrideUserInterfaceStyle = TiebaChromeTheme.current.dark ? .dark : .light
-    guard let screen = child as? TiebaNativeScreen else { return }
+    let entry = TiebaRouteTable.entry(named: route.name)
+    let screen = child as? TiebaNativeScreen
+    let backTitle = screen?.screenBackTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    navigationItem.backButtonTitle = backTitle.isEmpty ? entry?.title : backTitle
+    guard let screen else {
+      navigationItem.title = entry?.chrome == .hidden ? "" : entry?.title
+      return
+    }
     navigationItem.title = screen.screenTitle ?? ""
     if let style = screen.preferredScreenStatusBarStyle { statusBarStyleOverride = style }
     navigationItem.rightBarButtonItems = screen.screenRightBarItems

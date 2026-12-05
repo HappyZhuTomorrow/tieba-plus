@@ -287,15 +287,16 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
   /// 四个 tab 的图标/标签（与 NativeTabs.Trigger 的声明一致：systemImage 的
   /// 未选中/选中变体、10pt 半粗标签）。
   private static func tabSpec(index: Int) -> (normal: String, selected: String, title: String) {
-    let spec: (normal: String, selected: String, title: String)
+    let icons: (normal: String, selected: String)
     switch index {
-    case 0: spec = ("house", "house.fill", "首页")
-    case 1: spec = ("safari", "safari.fill", "进吧")
-    case 2: spec = ("bell", "bell.fill", "消息")
-    case TiebaTabIndex.search: spec = ("magnifyingglass", "magnifyingglass", "搜索")
-    default: spec = ("person", "person.fill", "我的")
+    case 0: icons = ("house", "house.fill")
+    case 1: icons = ("safari", "safari.fill")
+    case 2: icons = ("bell", "bell.fill")
+    case TiebaTabIndex.search: icons = ("magnifyingglass", "magnifyingglass")
+    default: icons = ("person", "person.fill")
     }
-    return spec
+    let route = TiebaRouteTable.tabRoots[index]
+    return (icons.normal, icons.selected, TiebaRouteTable.entry(named: route.name)?.title ?? "")
   }
 
   /// 侧边栏编辑保存下来的 tab 顺序（Tab 标识以逗号相连）。空 = 还没改过，用声明顺序。
@@ -383,6 +384,11 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
 
     switch entry?.presentation ?? .push {
     case .push:
+      // 紧凑布局的栈底是 tab 容器。第一次压栈前，用当前 tab 实际显示的页面命名返回目的地。
+      if let tabBar, targetNav.topViewController === tabBar {
+        tabBar.navigationItem.backButtonDisplayMode = .minimal
+        tabBar.navigationItem.backButtonTitle = nav.topViewController?.navigationItem.backButtonTitle
+      }
       // 降级：iOS 17 没有 setTabBarHidden(_:animated:)（18 起）。那一档用经典的
       // hidesBottomBarWhenPushed：压栈页自带"藏底栏"标记，UIKit 负责布局与安全区，
       // 返回时自动还原（18+ 仍由 syncTabChrome 的三写统一管，见那里的注释）。

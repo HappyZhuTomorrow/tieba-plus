@@ -9,6 +9,10 @@ import UIKit
 
 final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeScreen {
   var screenTitle: String? { nil }
+  var screenBackTitle: String? {
+    let title = thread?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return title.isEmpty ? knownSnapshot?.title : title
+  }
   var screenRightBarItems: [UIBarButtonItem]? { forumBarItems() }
   /// 作为右侧分栏嵌入贴吧页/动态页时注入：删帖等收尾动作直接关闭右侧分栏而非退出整个主页面。
   enum CloseReason { case back, deleted }

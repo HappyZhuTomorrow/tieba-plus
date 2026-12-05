@@ -32,7 +32,9 @@
 import UIKit
 import WebKit
 
-final class TiebaWebViewController: UIViewController {
+final class TiebaWebViewController: UIViewController, TiebaNativeScreen {
+  var screenBackTitle: String? { pageTitle }
+
   // MARK: - 常量（原 src/constants/webViewHosts.ts 的 WEBVIEW_TRUSTED_HOSTS）
   private static let trustedHosts = [
     "tieba.baidu.com",
@@ -334,7 +336,10 @@ final class TiebaWebViewController: UIViewController {
     canGoBack = webView.canGoBack
     canGoForward = webView.canGoForward
     currentURL = webView.url?.absoluteString ?? ""
-    if let title = webView.title, !title.isEmpty { pageTitle = title }
+    if let title = webView.title, !title.isEmpty, pageTitle != title {
+      pageTitle = title
+      tiebaRouteHost?.syncNativeScreenChrome()
+    }
   }
 
   // MARK: - 加载

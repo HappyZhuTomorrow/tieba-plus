@@ -16,8 +16,10 @@ import UIKit
 /// 不实现本协议也完全合法（那就用路由表里的静态标题 + 全局默认状态栏字色）。
 @MainActor
 public protocol TiebaNativeScreen: UIViewController {
-  /// 本屏标题。nil = 用路由表里的标题。
+  /// 本屏顶栏标题。自绘页头时可以留空。
   var screenTitle: String? { get }
+  /// 下一屏长按系统返回按钮时显示的本屏名称。默认使用顶栏标题，空白时由宿主取路由名对应的标题。
+  var screenBackTitle: String? { get }
   /// nil = 跟随导航壳的全局默认（TiebaNavigator.defaultStatusBarStyle）。
   var preferredScreenStatusBarStyle: UIStatusBarStyle? { get }
   /// 本屏自绘的右侧栏按钮（nil = 无）。宿主落到自己的 navigationItem 上；
@@ -33,6 +35,7 @@ public protocol TiebaNativeScreen: UIViewController {
 
 public extension TiebaNativeScreen {
   var screenTitle: String? { nil }
+  var screenBackTitle: String? { screenTitle }
   var preferredScreenStatusBarStyle: UIStatusBarStyle? { nil }
   var screenRightBarItems: [UIBarButtonItem]? { nil }
   var screenLeftBarItems: [UIBarButtonItem]? { nil }

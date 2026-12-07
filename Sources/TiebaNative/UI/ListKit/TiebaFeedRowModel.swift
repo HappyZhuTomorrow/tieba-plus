@@ -103,7 +103,7 @@ public nonisolated final class TiebaFeedRowModel: @unchecked Sendable {
   public let showsMedia: Bool
 
   @MainActor var mediaCornerRadius: CGFloat {
-    if mediaIsStack { return 16 }
+    if mediaIsStack { return TiebaPhotoStackLayout.cornerRadius }
     if mediaIsStrip { return 0 }
     return mediaIsGrid ? TiebaPostRowLayout.imageRadius : TiebaListAppearance.cardRadius
   }
@@ -405,10 +405,10 @@ public nonisolated final class TiebaFeedRowModel: @unchecked Sendable {
     var gridHeight: CGFloat?
     var gridCells = 0
     let stackSizes = useStack ? media.map {
-      TiebaFeedRowLayout.stackCardSize(aspect: $0.aspectRatio, columnWidth: textWidth)
+      TiebaPhotoStackLayout.cardSize(aspect: $0.aspectRatio, columnWidth: textWidth)
     } : []
     self.stackCardSizes = stackSizes
-    let stackHeight = stackSizes.map(\.height).max().map { $0 + 16 }
+    let stackHeight = TiebaPhotoStackLayout.height(for: stackSizes)
     if mediaIsGrid {
       let metrics = TiebaFeedRowLayout.gridMetrics(forCount: media.count, columnWidth: textWidth)
       gridCells = min(media.count, TiebaPostRowLayout.gridMaxCells)

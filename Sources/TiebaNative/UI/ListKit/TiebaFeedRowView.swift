@@ -180,7 +180,7 @@ public final class TiebaFeedRowView: UIView, UIScrollViewDelegate {
   /// 右上角 26×26 更多钮（ellipsis + textTertiary，与帖子页同形）。
   let menuButton = TiebaFeedRowMenuButton(frame: .zero)
   let singleMediaView = TiebaFeedRowMediaItemView()
-  var photoStack: TiebaFeedPhotoStack?
+  var photoStack: TiebaPhotoStack?
   let stripScrollView = UIScrollView()
   let stripCountLabel = UILabel()
   let quoteCard = UIView()

@@ -267,14 +267,17 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     let source = (floorPost.map { [$0] } ?? []) + subPosts
     // 纯追加判据同帖子页：新行以已发布行为前缀（只比 id）⇒ 不换页键 ⇒ 不整页 reload。
     let previousIds = rowPosts.map(\.id)
+    let preferences = TiebaPostPreferences.load()
+    let previousPreferences = TiebaPostRowMetrics.shared.row(pageKey: pageKey, index: 0)?.preferences
     let appendOnly =
       !previousIds.isEmpty
+      && previousPreferences?.imagesStacked == preferences.imagesStacked
+      && previousPreferences?.imagesGrid == preferences.imagesGrid
       && source.count >= previousIds.count
       && zip(source, previousIds).allSatisfy { $0.id == $1 }
     let selectedID = focusID
     let authorId = threadAuthorId
     let forum = forumName
-    let preferences = TiebaPostPreferences.load()
     let blockFilter = TiebaPostBlockFilter.load()
     let palette = list.palette.base
     let accountUid = TiebaBackgroundSnapshot.shared.uid

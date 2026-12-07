@@ -11,9 +11,15 @@ import UIKit
 
 class TiebaPostListPageController: UIViewController {
   private var contentSizeRegistration: UITraitChangeRegistration?
+  private var photoStackObserver: NSObjectProtocol?
 
   override func viewDidLoad() {
     super.viewDidLoad()
+    photoStackObserver = TiebaPreferenceChange.observe(key: "feedPhotoStack") { [weak self] in
+      guard let self, self.viewIfLoaded?.window != nil, self.updateImageStackPreference() else { return }
+      self.discardReuseMemoForAppearance()
+      self.publish(fresh: true)
+    }
     // iOS Settings 里改字号的实时回归：只重排当前行模型/量高，不重建数据源。
     contentSizeRegistration = registerForTraitChanges([
       UITraitPreferredContentSizeCategory.self,
@@ -22,6 +28,10 @@ class TiebaPostListPageController: UIViewController {
       self.discardReuseMemoForAppearance()
       self.publish(fresh: true)
     }
+  }
+
+  isolated deinit {
+    if let photoStackObserver { NotificationCenter.default.removeObserver(photoStackObserver) }
   }
 
   // MARK: - 共享子视图
@@ -83,6 +93,13 @@ class TiebaPostListPageController: UIViewController {
   /// 网格会改多图块的几何（横滑带 ↔ 六宫格，行高完全不同），而模型复用判据只比
   /// 内容指纹与宽度，看不见它 —— 不自己记一份，从设置页开了开关回来整页还是横排。
   private var publishedImageGrid: Bool?
+  private var publishedImageStack: Bool?
+
+  private func updateImageStackPreference() -> Bool {
+    let enabled = TiebaPreferenceSnapshot.bool("feedPhotoStack", default: true)
+    defer { publishedImageStack = enabled }
+    return publishedImageStack != nil && publishedImageStack != enabled
+  }
 
   // MARK: - 子类差异（覆写）
 
@@ -125,9 +142,10 @@ class TiebaPostListPageController: UIViewController {
     let imageGrid = TiebaPreferenceSnapshot.bool("imageGridLayout", default: false)
     let gridChanged = publishedImageGrid != nil && publishedImageGrid != imageGrid
     publishedImageGrid = imageGrid
+    let stackChanged = updateImageStackPreference()
     if (firstAppearance == false && appearanceChanged)
       || (firstTypographyAppearance == false && typographyChanged)
-      || gridChanged
+      || gridChanged || stackChanged
     {
       discardReuseMemoForAppearance()
       publish(fresh: true)
@@ -320,18 +338,21 @@ class TiebaPostListPageController: UIViewController {
     guard let rowIndex = rowPosts.firstIndex(where: { $0.id == post.id }),
           let model = TiebaPostRowMetrics.shared.row(pageKey: pageKey, index: rowIndex)
     else { return }
-    let items = model.images.compactMap {
-      TiebaPhotoItem(image: $0)
+    var items: [TiebaPhotoItem] = []
+    var imageIndexes: [Int] = []
+    for (imageIndex, image) in model.images.enumerated() {
+      guard let item = TiebaPhotoItem(image: image) else { continue }
+      items.append(item)
+      imageIndexes.append(imageIndex)
     }
-    guard !items.isEmpty else { return }
-    // 页号 == 行内图片下标（仅 url 非法的条目被丢弃）；退出时按当前页现算矩形
-    // （行不可见/滑出视口 → nil，框架 Fade 收尾）。
-    let sourceProvider: TiebaPhotoBrowser.SourceFrameProvider = { [weak self] pageIndex in
-      self?.list.postImageWindowRect(rowIndex: rowIndex, imageIndex: pageIndex)
+    guard let initialIndex = imageIndexes.firstIndex(of: index) else { return }
+    let sourceProvider: TiebaPhotoBrowser.SourceFrameProvider = { [weak self, imageIndexes] pageIndex in
+      guard imageIndexes.indices.contains(pageIndex) else { return nil }
+      return self?.list.postImageWindowRect(rowIndex: rowIndex, imageIndex: imageIndexes[pageIndex])
     }
     TiebaPhotoBrowser.present(
       items: items,
-      initialIndex: index,
+      initialIndex: initialIndex,
       transition: TiebaPhotoTransition(frame: rect, contextTitle: contextTitle),
       sourceFrameProvider: sourceProvider
     )

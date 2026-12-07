@@ -2278,6 +2278,9 @@ extension TiebaKindListContentView: UICollectionViewDataSourcePrefetching {
         guard let row = postModel(at: path.item), !row.imagesHidden,
               row.preferences.imageLoadType != "all_no" else { continue }
         append(row.avatarURL, maxPixel: row.plan.avatarFrame.width * scale, mode: .fill)
+        if let firstSize = row.plan.stackCardSizes.first, let image = row.images.first {
+          appendDisplay(row.preferences.displayURL(for: image), size: firstSize, radius: TiebaPhotoStackLayout.cornerRadius)
+        }
         for (image, frame) in zip(row.images, row.plan.imageItemFrames) {
           appendDisplay(row.preferences.displayURL(for: image), size: frame.size, radius: TiebaPostRowLayout.imageRadius)
         }

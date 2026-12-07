@@ -100,7 +100,7 @@ final class TiebaImageSettingsViewController: TiebaFormPageController {
       TiebaFormSection(
         title: "显示",
         rows: [
-          toggle("feedPhotoStack", "帖子列表多图堆叠轮播", "photo.stack", fallback: true),
+          toggle("feedPhotoStack", "多图堆叠轮播", "photo.stack", fallback: true),
           toggle("imageDarkenWhenNight", "暗色模式下暗化图片", "moon.circle.fill", fallback: true)
         ]
       ),

@@ -238,7 +238,10 @@ extension TiebaFeedRowView {
   public func mediaImage(at index: Int) -> UIImage? {
     guard let model, !model.isTopBanner, model.showsMedia,
           model.media.indices.contains(index) else { return nil }
-    if model.mediaIsStack { return photoStack?.image(at: index) }
+    if model.mediaIsStack {
+      let item = photoStack?.items[index]?.view as? TiebaFeedRowMediaItemView
+      return item?.loadedImage(for: model.media[index].url)
+    }
     guard model.mediaIsStrip || model.mediaIsGrid else {
       return index == 0 ? singleMediaView.loadedImage(for: model.media[index].url) : nil
     }

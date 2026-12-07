@@ -22,6 +22,7 @@ struct TiebaPostPreferences: Sendable {
   /// Issue #5：多图改网格排布（2 张并排 / 四宫格 / 六宫格，超 6 张第 6 格挂 +N）。
   /// 只影响**帖子页/楼中楼**的多图块（列表卡片的横滑带另有自己的几何口径）。
   var imagesGrid = false
+  var imagesStacked = true
   var dataSaverMode = "high"
   var isNight = false
   var timestampStyle = "relative"
@@ -48,6 +49,7 @@ struct TiebaPostPreferences: Sendable {
     prefs.imageLoadType = TiebaPreferenceSnapshot.string("imageLoadType") ?? "smart_origin"
     // Issue #5：网格开关是布尔偏好，落盘键 `imageGridLayout`。
     prefs.imagesGrid = TiebaPreferenceSnapshot.bool("imageGridLayout", default: false)
+    prefs.imagesStacked = TiebaPreferenceSnapshot.bool("feedPhotoStack", default: true)
     prefs.dataSaverMode = TiebaPreferenceSnapshot.string("dataSaverMode") ?? "high"
     prefs.timestampStyle = TiebaPreferenceSnapshot.string("timestampStyle") ?? "relative"
     prefs.videoAutoplay = TiebaPreferenceSnapshot.bool("videoAutoplay", default: false)

@@ -313,6 +313,7 @@ final class TiebaPostRowModel: @unchecked Sendable {
       images: self.images,
       imagesHidden: self.imagesHidden,
       imagesGrid: preferences.imagesGrid,
+      imagesStacked: preferences.imagesStacked,
       video: self.video,
       videoPlaceholder: self.videoPlaceholder,
       audio: self.audio,

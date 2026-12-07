@@ -1,15 +1,44 @@
 import UIKit
 
-/// 帖子列表里的多图轮播。位置是连续页码，越过首尾时循环，仅挂载前景和邻图。
-final class TiebaFeedPhotoStack: UIView, UIGestureRecognizerDelegate, TiebaHorizontalGestureHost {
+nonisolated enum TiebaPhotoStackLayout {
+  static let cornerRadius: CGFloat = 16
+
+  static func cardSize(aspect: CGFloat, columnWidth: CGFloat) -> CGSize {
+    let width = max(1, min(columnWidth - 44, 380))
+    let ratio = min(max(aspect, 0.5), 2.25)
+    let height = min(width / ratio, 336)
+    return CGSize(width: (height * ratio).rounded(), height: height.rounded())
+  }
+
+  static func height(for sizes: [CGSize]) -> CGFloat? {
+    sizes.map(\.height).max().map { $0 + 16 }
+  }
+}
+
+/// 帖内外共用的轮播。宿主提供卡片视图，保留各自的取图、GIF 和菜单行为。
+final class TiebaPhotoStack: UIView, UIGestureRecognizerDelegate, TiebaHorizontalGestureHost {
+  @MainActor struct Card {
+    let view: UIView
+    let opacity: CGFloat
+    let onRemove: () -> Void
+
+    init(_ view: UIView, onRemove: @escaping () -> Void) {
+      self.view = view
+      self.opacity = view.alpha
+      self.onRemove = onRemove
+    }
+  }
   private let pan = UIPanGestureRecognizer()
   private let counter = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
   private let countLabel = UILabel()
   private let controls = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
   private let previousButton = UIButton(type: .system)
   private let nextButton = UIButton(type: .system)
-  private var items: [Int: TiebaFeedRowMediaItemView] = [:]
-  private weak var row: TiebaFeedRowView?
+  private(set) var items: [Int: Card] = [:]
+  private var sizes: [CGSize] = []
+  private var makeCard: ((Int, CGSize) -> Card?)?
+  var onPageSettled: (() -> Void)?
+  var onAccessibilityOpen: ((Int) -> Void)?
   private var position: CGFloat = 0
   private var dragStart: CGFloat = 0
   private var animator: TiebaDisplayLinkAnimator?
@@ -41,23 +70,24 @@ final class TiebaFeedPhotoStack: UIView, UIGestureRecognizerDelegate, TiebaHoriz
 
   required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-  func configure(row: TiebaFeedRowView) {
-    self.row = row
-    for item in items.values { item.palette = row.palette }
+  func configure(sizes: [CGSize], makeCard: @escaping (Int, CGSize) -> Card?) {
+    self.sizes = sizes
+    self.makeCard = makeCard
     setNeedsLayout()
   }
 
-  func reset() {
+  func reset(startingAt index: Int = 0) {
     animator?.invalidate()
     animator = nil
-    row = nil
+    sizes = []
+    makeCard = nil
     for item in items.values {
-      item.prepareForReuse()
-      item.removeFromSuperview()
+      item.onRemove()
+      item.view.removeFromSuperview()
     }
     items.removeAll()
-    position = 0
-    currentIndex = 0
+    position = CGFloat(index)
+    currentIndex = index
   }
 
   override func layoutSubviews() {
@@ -66,8 +96,8 @@ final class TiebaFeedPhotoStack: UIView, UIGestureRecognizerDelegate, TiebaHoriz
   }
 
   private func render() {
-    guard let row, let model = row.model, model.mediaIsStack, bounds.width > 0 else { return }
-    let count = model.media.count
+    let count = sizes.count
+    guard count > 1, let makeCard, bounds.width > 0 else { return }
     let nearest = Int(position.rounded())
     currentIndex = (nearest % count + count) % count
     let base = Int(floor(position))
@@ -79,22 +109,16 @@ final class TiebaFeedPhotoStack: UIView, UIGestureRecognizerDelegate, TiebaHoriz
       let distance = abs(offset)
       let index = (slot % count + count) % count
       guard distance < 1.5, visible.insert(index).inserted else { continue }
-      let item: TiebaFeedRowMediaItemView
+      let card: Card
       if let existing = items[index] {
-        item = existing
+        card = existing
       } else {
-        item = TiebaFeedRowMediaItemView()
-        item.palette = row.palette
-        item.configure(media: model.media[index], isVideoPoster: false, remainingCount: 0,
-                       cornerRadius: model.mediaCornerRadius, contentMode: .scaleAspectFill,
-                       imageContextMenu: model.showsImageContextMenu, contextMenuIndex: index,
-                       onMenuAction: { [weak row] in row?.onMediaMenuAction?($0, $1) },
-                       onPreviewCommit: { [weak row] in row?.onMediaOpen?($0) })
-        item.badgeBottomInset = 40
-        insertSubview(item, belowSubview: counter)
-        items[index] = item
-        item.load(model.mediaRequest(at: index, scale: max(traitCollection.displayScale, 1)))
+        guard let newCard = makeCard(index, sizes[index]) else { continue }
+        card = newCard
+        insertSubview(card.view, belowSubview: counter)
+        items[index] = card
       }
+      let item = card.view
       let depth = min(distance, 1)
       let direction: CGFloat = offset < 0 ? -1 : 1
       // 两图时，后卡在两侧滑动的静止端都落在右后方。
@@ -102,21 +126,22 @@ final class TiebaFeedPhotoStack: UIView, UIGestureRecognizerDelegate, TiebaHoriz
       let reach = UIAccessibility.isReduceMotionEnabled ? 0 : min(bounds.width * 0.22, 72)
       let x = 20 * side + direction * sin(depth * .pi) * reach
       let scale = 1 - 0.10 * depth
-      item.bounds = CGRect(origin: .zero, size: model.stackCardSizes[index])
+      item.bounds = CGRect(origin: .zero, size: sizes[index])
       item.center = CGPoint(x: bounds.midX + x, y: bounds.midY + 5 * depth)
       item.transform = CGAffineTransform(rotationAngle: 0.065 * side).scaledBy(x: scale, y: scale)
-      item.alpha = (1 - 0.22 * depth) * max(0, min(1, (1.5 - distance) * 2))
+      item.alpha = card.opacity * (1 - 0.22 * depth) * max(0, min(1, (1.5 - distance) * 2))
       item.layer.zPosition = 2 - distance
       item.isUserInteractionEnabled = index == currentIndex
     }
     for index in items.keys.filter({ !visible.contains($0) }) {
       guard let item = items.removeValue(forKey: index) else { continue }
-      item.prepareForReuse()
-      item.removeFromSuperview()
+      item.onRemove()
+      item.view.removeFromSuperview()
     }
-    guard let front = items[currentIndex] else { return }
+    guard let front = items[currentIndex]?.view else { return }
     let frame = front.frame
     countLabel.text = "\(currentIndex + 1)/\(count)"
+    if isAccessibilityElement { accessibilityValue = "第\(currentIndex + 1)张，共\(count)张" }
     let countWidth = countLabel.intrinsicContentSize.width + 14
     counter.frame = CGRect(x: frame.maxX - countWidth - 8, y: frame.minY + 8, width: countWidth, height: 22)
     countLabel.frame = counter.bounds
@@ -132,14 +157,18 @@ final class TiebaFeedPhotoStack: UIView, UIGestureRecognizerDelegate, TiebaHoriz
   func ownsControl(at point: CGPoint) -> Bool { controls.frame.contains(point) }
 
   func visibleRect(at index: Int) -> CGRect? {
-    guard index == currentIndex, let item = items[index] else { return nil }
+    guard index == currentIndex, let item = items[index]?.view else { return nil }
     return item.frame.intersection(bounds)
   }
 
-  func image(at index: Int) -> UIImage? {
-    guard let model = row?.model, model.media.indices.contains(index) else { return nil }
-    return items[index]?.loadedImage(for: model.media[index].url)
+  override func accessibilityActivate() -> Bool {
+    guard let onAccessibilityOpen else { return super.accessibilityActivate() }
+    onAccessibilityOpen(currentIndex)
+    return true
   }
+
+  override func accessibilityIncrement() { step(1) }
+  override func accessibilityDecrement() { step(-1) }
 
   override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
     guard gestureRecognizer === pan else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
@@ -187,7 +216,7 @@ final class TiebaFeedPhotoStack: UIView, UIGestureRecognizerDelegate, TiebaHoriz
       self.position = target
       self.render()
       self.animator = nil
-      self.row?.updateAccessibilityElements()
+      self.onPageSettled?()
     }
     guard !UIAccessibility.isReduceMotionEnabled, abs(start - target) > 0.001 else {
       finish()

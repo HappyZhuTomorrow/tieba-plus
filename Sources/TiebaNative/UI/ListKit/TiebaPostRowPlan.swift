@@ -28,6 +28,7 @@ struct TiebaPostRowPlanInputs {
   var imagesHidden: Bool
   /// Issue #5：多图改网格排布（设置里的「多图网格」）。只改多图块的排布，不改单图。
   var imagesGrid: Bool
+  var imagesStacked: Bool
   var video: TiebaThreadVideo?
   var videoPlaceholder: TiebaPostMediaPlaceholder?
   var audio: (src: String, duration: Double)?
@@ -77,6 +78,7 @@ struct TiebaPostRowPlan {
   var blockedTipFrame: CGRect?
   var imagesFrame: CGRect?
   var imageItemFrames: [CGRect] = []
+  var stackCardSizes: [CGSize] = []
   /// 本行多图块是否为网格（视图据此关掉横滑、按格挂图）。
   var imagesGrid = false
   var imagePlaceholderFrames: [CGRect] = []
@@ -532,6 +534,12 @@ struct TiebaPostRowPlan {
         let frame = CGRect(x: contentX, y: y, width: contentW, height: max(height, 1))
         imagesFrame = frame
         imageItemFrames = [CGRect(origin: .zero, size: frame.size)]
+      } else if inputs.imagesStacked {
+        stackCardSizes = inputs.images.map {
+          TiebaPhotoStackLayout.cardSize(aspect: CGFloat($0.aspect), columnWidth: contentW)
+        }
+        imagesFrame = CGRect(x: contentX, y: y, width: contentW,
+                             height: TiebaPhotoStackLayout.height(for: stackCardSizes) ?? 0)
       } else if inputs.imagesGrid {
         // Issue #5 网格：2 张并排；3–4 张四宫格（2 列）；5–6 张六宫格（3 列）；
         // 超过 6 张只排 6 格，第 6 格右下角挂 +N（角标由行视图画，这里只给几何）。

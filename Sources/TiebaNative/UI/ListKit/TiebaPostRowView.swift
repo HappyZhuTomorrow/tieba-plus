@@ -94,6 +94,7 @@ final class TiebaPostRowView: UIView {
   private let blockedTipLabel = UILabel()
   private let blockedTipIcon = UIImageView()
   private let imageScrollView = TiebaPostImageStrip()
+  private var photoStack: TiebaPhotoStack?
   // TiebaGIFImageView：GIF 档由 TiebaGIFPlayer 逐帧渲染，静态档当普通 UIImageView 用。
   private var imageViews: [TiebaGIFImageView] = []
   private var imagePlaceholderViews: [TiebaPostPlaceholderView] = []
@@ -147,6 +148,7 @@ final class TiebaPostRowView: UIView {
 
   func apply(pageKey: String, index: Int, threadSnapshot: TiebaThreadSnapshot?) {
     guard let model = TiebaPostRowMetrics.shared.row(pageKey: pageKey, index: index) else {
+      photoStack?.reset()
       self.model = nil
       appliedModel = nil
       isHidden = true
@@ -175,6 +177,7 @@ final class TiebaPostRowView: UIView {
     appliedModel = model
     let oldRole = self.model?.plan.role
     let paletteChanged = self.palette != model.palette
+    if self.model?.post.id != model.post.id { photoStack?.reset() }
     self.model = model
     if paletteChanged || oldRole != model.plan.role {
       self.palette = model.palette
@@ -452,6 +455,8 @@ final class TiebaPostRowView: UIView {
     cardView.layer.shadowOpacity = 0
     cardView.layer.shadowPath = nil
     imageScrollView.contentOffset = .zero
+    photoStack?.reset()
+    photoStack?.isHidden = true
     assignedText = nil
     gifProbeGenerations.removeAll(keepingCapacity: true)
     titleLabel.attributedText = nil
@@ -773,22 +778,49 @@ final class TiebaPostRowView: UIView {
   }
 
   private func layoutImages(model: TiebaPostRowModel, plan: TiebaPostRowPlan, threadSnapshot: TiebaThreadSnapshot?) {
-    imageScrollView.isHidden = plan.imagesFrame == nil
+    let stacked = !plan.stackCardSizes.isEmpty
+    imageScrollView.isHidden = plan.imagesFrame == nil || stacked
+    if !stacked, let photoStack, !photoStack.isHidden {
+      photoStack.reset()
+      photoStack.isHidden = true
+    }
     layoutImagePlaceholders(model: model, plan: plan)
     let mountedCap = plan.imageItemFrames.count
     let shownCount = plan.imagesFrame == nil || model.imagesHidden ? 0 : min(model.images.count, mountedCap)
     while imageViews.count > shownCount {
       let view = imageViews.removeLast()
-      let key = ObjectIdentifier(view)
-      gifProbeGenerations.removeValue(forKey: key)
-      gifBadges.removeValue(forKey: key)?.removeFromSuperview()
-      cancelRequest(for: view)
-      tiebaCancelGifLoad(view)
-      view.prepareForGIFReuse()
+      retireImageView(view)
       view.removeFromSuperview()
     }
     guard let frame = plan.imagesFrame, !model.imagesHidden else {
       imageBadge.isHidden = true
+      return
+    }
+    if stacked {
+      imageBadge.isHidden = true
+      let stack = photoStack ?? TiebaPhotoStack(frame: frame)
+      if photoStack == nil {
+        addSubview(stack)
+        photoStack = stack
+        stack.isAccessibilityElement = true
+        stack.accessibilityTraits = [.adjustable, .image, .button]
+        stack.accessibilityLabel = "帖子图片"
+        stack.accessibilityHint = "双击查看大图，上下轻扫切换图片"
+        stack.onAccessibilityOpen = { [weak self] index in
+          guard let self, let rect = self.imageRect(at: index) else { return }
+          self.emitImageOpen(index: index, rect: self.convert(rect, to: nil))
+        }
+      }
+      stack.reset(startingAt: min(stack.currentIndex, model.images.count - 1))
+      stack.frame = frame
+      stack.isHidden = false
+      stack.configure(sizes: plan.stackCardSizes) { [weak self] index, size in
+        guard let self else { return nil }
+        let view = self.makeImageView(cornerRadius: TiebaPhotoStackLayout.cornerRadius)
+        view.bounds = CGRect(origin: .zero, size: size)
+        self.configureImageView(view, index: index, model: model, threadSnapshot: threadSnapshot)
+        return TiebaPhotoStack.Card(view) { [weak self] in self?.retireImageView(view) }
+      }
       return
     }
     imageScrollView.frame = frame
@@ -800,65 +832,17 @@ final class TiebaPostRowView: UIView {
       imageScrollView.contentOffset = .zero
     }
     while imageViews.count < shownCount {
-      let view = TiebaGIFImageView()
-      view.contentMode = .scaleAspectFill
-      // 圆角由图片管线烘焙进位图（见 tiebaPostLoadDisplayImage）：这里只留
-      // cornerRadius 给占位底色，不再 clipsToBounds（否则每帧一次离屏合成）。
-      // GIF 档例外：帧不烘焙圆角，tiebaLoadGifImage 里临时开 clipsToBounds。
-      view.layer.cornerRadius = TiebaPostRowLayout.imageRadius
-      view.layer.cornerCurve = .continuous
-      view.isUserInteractionEnabled = true
-      view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleImageTap(_:))))
-      view.addInteraction(UIContextMenuInteraction(delegate: self))
+      let view = makeImageView(cornerRadius: TiebaPostRowLayout.imageRadius)
       imageScrollView.addSubview(view)
       imageViews.append(view)
     }
-    let scale = max(traitCollection.displayScale, 1)
     let single = model.images.count == 1
     for (index, view) in imageViews.enumerated() {
       view.isHidden = false
       view.frame = single
         ? CGRect(origin: .zero, size: frame.size)
         : (plan.imageItemFrames.indices.contains(index) ? plan.imageItemFrames[index] : .zero)
-      view.tag = index
-      // 进帖转场：主贴卡的第 1 张图与列表源图配对（其余不配，避免撞 id）。
-      // 返回时它也是缩回目标——列表那边配对 id 由行模型驱动，两侧一致。
-      if index == 0, let heroThreadId = model.heroThreadId {
-        TiebaHeroTransition.markImage(view, threadId: heroThreadId)
-      } else {
-        TiebaHeroTransition.clear(view)
-      }
-      let image = model.images[index]
-      view.backgroundColor = model.palette.placeholder
-      tiebaCancelGifLoad(view)
-      if model.preferences.imageLoadType == "all_no" {
-        // 不加载图片：停表 + 释放帧缓存 + 清图（老的 stopAnimatingGIF 只停表，帧还留着）。
-        cancelRequest(for: view)
-        view.prepareForGIFReuse()
-      } else {
-        // 只**暂停**：新显示档还没到，先让上一帧留在屏幕上，避免中间空一帧闪一下
-        // （老的 stopAnimatingGIF 也是这个语义：停表但保留当前帧）。帧缓存等到真正换图
-        // （tiebaLoadGifImage / prepareForGIFReuse）时才释放。
-        view.gifPlayer.stop()
-        // 显示档 = 服务端 cdn_src（对 GIF 即 g=0 静态压缩档，真首帧几十 KB）；
-        // 探测到 GIF 再拉 big_cdn_src 动图档起播（见 TiebaNuke「GIF 三档」注）。
-        tiebaPostLoadDisplayImage(
-          model.preferences.displayURL(for: image),
-          targetSize: view.bounds.size,
-          cornerRadius: TiebaPostRowLayout.imageRadius,
-          scale: scale,
-          into: view,
-          placeholder: threadSnapshot?.thumbnail(for: image),
-          transition: true
-        )
-        probeAndPlayGIF(
-          candidates: TiebaPostRowText.gifProbeCandidates(image),
-          naturalPixelSize: CGSize(width: image.width, height: image.height),
-          view: view,
-          model: model
-        )
-      }
-      view.alpha = model.preferences.isNight && model.preferences.imageDarkenWhenNight ? 0.6 : 1
+      configureImageView(view, index: index, model: model, threadSnapshot: threadSnapshot)
     }
     if model.images.count > mountedCap, let lastFrame = plan.imageItemFrames.last {
       imageBadge.text = "+\(model.images.count - mountedCap)"
@@ -869,8 +853,70 @@ final class TiebaPostRowView: UIView {
     } else {
       imageBadge.isHidden = true
     }
-    // GIF 角标由 probeAndPlayGIF 探测到动图后亮起（复用/换行先藏，见下行）。
     self.hideGifBadges()
+  }
+
+  private func makeImageView(cornerRadius: CGFloat) -> TiebaGIFImageView {
+    let view = TiebaGIFImageView()
+    view.contentMode = .scaleAspectFill
+    view.layer.cornerRadius = cornerRadius
+    view.layer.cornerCurve = .continuous
+    view.isUserInteractionEnabled = true
+    view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleImageTap(_:))))
+    view.addInteraction(UIContextMenuInteraction(delegate: self))
+    return view
+  }
+
+  private func retireImageView(_ view: TiebaGIFImageView) {
+    let key = ObjectIdentifier(view)
+    gifProbeGenerations.removeValue(forKey: key)
+    gifBadges.removeValue(forKey: key)?.removeFromSuperview()
+    cancelRequest(for: view)
+    tiebaCancelGifLoad(view)
+    view.prepareForGIFReuse()
+  }
+
+  private func configureImageView(_ view: TiebaGIFImageView, index: Int, model: TiebaPostRowModel,
+                                  threadSnapshot: TiebaThreadSnapshot?) {
+    view.tag = index
+    // 进帖转场：主贴卡的第 1 张图与列表源图配对（其余不配，避免撞 id）。
+    // 返回时它也是缩回目标——列表那边配对 id 由行模型驱动，两侧一致。
+    if index == 0, let heroThreadId = model.heroThreadId {
+      TiebaHeroTransition.markImage(view, threadId: heroThreadId)
+    } else {
+      TiebaHeroTransition.clear(view)
+    }
+    let image = model.images[index]
+    view.backgroundColor = model.palette.placeholder
+    tiebaCancelGifLoad(view)
+    if model.preferences.imageLoadType == "all_no" {
+      // 不加载图片：停表 + 释放帧缓存 + 清图（老的 stopAnimatingGIF 只停表，帧还留着）。
+      cancelRequest(for: view)
+      view.prepareForGIFReuse()
+    } else {
+      // 只**暂停**：新显示档还没到，先让上一帧留在屏幕上，避免中间空一帧闪一下
+      // （老的 stopAnimatingGIF 也是这个语义：停表但保留当前帧）。帧缓存等到真正换图
+      // （tiebaLoadGifImage / prepareForGIFReuse）时才释放。
+      view.gifPlayer.stop()
+      // 显示档 = 服务端 cdn_src（对 GIF 即 g=0 静态压缩档，真首帧几十 KB）；
+      // 探测到 GIF 再拉 big_cdn_src 动图档起播（见 TiebaNuke「GIF 三档」注）。
+      tiebaPostLoadDisplayImage(
+        model.preferences.displayURL(for: image),
+        targetSize: view.bounds.size,
+        cornerRadius: view.layer.cornerRadius,
+        scale: max(traitCollection.displayScale, 1),
+        into: view,
+        placeholder: threadSnapshot?.thumbnail(for: image),
+        transition: true
+      )
+      probeAndPlayGIF(
+        candidates: TiebaPostRowText.gifProbeCandidates(image),
+        naturalPixelSize: CGSize(width: image.width, height: image.height),
+        view: view,
+        model: model
+      )
+    }
+    view.alpha = model.preferences.isNight && model.preferences.imageDarkenWhenNight ? 0.6 : 1
   }
 
   /// 帖子页的 GIF 自动播放：HEAD 探测动图档（big_cdn_src，零流量）命中 → 拉
@@ -963,7 +1009,7 @@ final class TiebaPostRowView: UIView {
     badge.sizeToFit()
     badge.frame = CGRect(
       x: view.bounds.width - 8 - badge.bounds.width,
-      y: view.bounds.height - 8 - badge.bounds.height,
+      y: view.bounds.height - (view.superview is TiebaPhotoStack ? 40 : 8) - badge.bounds.height,
       width: badge.bounds.width,
       height: badge.bounds.height
     )
@@ -1280,6 +1326,9 @@ final class TiebaPostRowView: UIView {
   /// convert 自动吃掉 contentOffset，再与滚动视口求交。nil = 越界/未挂载/
   /// 图片区隐藏/完全滑出视口，调用方据此走框架 Fade。
   func imageRect(at index: Int) -> CGRect? {
+    if let stack = photoStack, !stack.isHidden, let rect = stack.visibleRect(at: index) {
+      return stack.convert(rect, to: self)
+    }
     guard let model, !model.imagesHidden, !imageScrollView.isHidden,
           model.images.indices.contains(index),
           imageViews.indices.contains(index) else { return nil }

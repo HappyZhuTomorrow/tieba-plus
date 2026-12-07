@@ -336,13 +336,28 @@ extension TiebaFeedRowView {
     }
 
     if model.mediaIsStack {
-      let stack = photoStack ?? TiebaFeedPhotoStack(frame: .zero)
+      let stack = photoStack ?? TiebaPhotoStack(frame: .zero)
       if photoStack == nil {
         cardView.addSubview(stack)
         photoStack = stack
       }
       stack.isHidden = false
-      stack.configure(row: self)
+      for card in stack.items.values {
+        (card.view as? TiebaFeedRowMediaItemView)?.palette = palette
+      }
+      stack.onPageSettled = { [weak self] in self?.updateAccessibilityElements() }
+      stack.configure(sizes: model.stackCardSizes) { [weak self] index, _ in
+        guard let self else { return nil }
+        let item = TiebaFeedRowMediaItemView()
+        item.palette = self.palette
+        item.configure(media: model.media[index], isVideoPoster: false, remainingCount: 0,
+                       cornerRadius: model.mediaCornerRadius, contentMode: .scaleAspectFill,
+                       imageContextMenu: model.showsImageContextMenu, contextMenuIndex: index,
+                       onMenuAction: mediaMenuHandler, onPreviewCommit: mediaOpenHandler)
+        item.badgeBottomInset = 40
+        item.load(model.mediaRequest(at: index, scale: scale))
+        return TiebaPhotoStack.Card(item) { item.prepareForReuse() }
+      }
     } else if model.mediaIsStrip || model.mediaIsGrid {
       // 网格与横滑带共用同一组 item 视图（几何都由 plan.mediaItemFrames 给），
       // 区别只有三处：挂几格、要不要滚、"1/N" 角标还是 "+N"。

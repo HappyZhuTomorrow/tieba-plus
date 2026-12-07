@@ -9,10 +9,11 @@ import NukeExtensions
 // 访问级 private → internal（H10 拆分，Lead 裁决 B）：final 被留在 TiebaFeedRowView.swift 的主类 TiebaFeedRowView 引用，
 // 拆分后跨文件 private 不可见；只放宽这一处，其余成员访问级不动。
 final class TiebaFeedRowMediaItemView: UIView {
-  // TiebaGIFImageView：GIF 档由 UI/Media/TiebaGIFPlayer 逐帧渲染，静态档当普通 UIImageView 用。
-  // 行视图这里只创建、不播放：列表卡片显示的是服务端下发的**静态档**（GIF 三档口径见 TiebaNuke），
-  // 真正播放在进帖/查看器里发生；所以这个 player 只有在别处调用 play 时才会启表。
   private let imageView = TiebaGIFImageView()
+  private var gifCandidates: [URL?] = []
+  private var gifProbe: Task<Void, Never>?
+  private var gifURL: URL?
+  private var gifLoadStarted = false
 
   /// 进帖转场的图片配对用（同模块内部）：媒体项不持有 threadId，由行视图下发 id。
   var heroImageView: UIView { imageView }
@@ -85,13 +86,9 @@ final class TiebaFeedRowMediaItemView: UIView {
   func prepareForReuse() {
     TiebaHeroTransition.clear(imageView)
     cancelRequest(for: imageView)
-    // 复用必须走 prepareForGIFReuse()：它 = recycle()（停表 + **真释放帧缓存** + 释放 CGImageSource）。
-    // 老的 Gifu 只提供 stopAnimatingGIF()，那只暂停 animator、帧缓冲一个都不放，
-    // 滚动一遍 feed 就把沿途所有 GIF 的整窗帧缓冲攒在内存里 —— 这正是换掉它的原因之一。
-    imageView.prepareForGIFReuse()
+    resetGIF()
     imageView.image = nil
     longBadge.isHidden = true
-    gifBadge.isHidden = true
     moreOverlay.isHidden = true
     playBadge.isHidden = true
     moreLabel.text = nil
@@ -99,7 +96,7 @@ final class TiebaFeedRowMediaItemView: UIView {
     syncContextMenuInteraction()
     requestedURL = nil
     fullURL = nil
-    gifProbeCandidates = []
+    gifCandidates = []
     pixelWidth = 0
     pixelHeight = 0
   }
@@ -137,6 +134,8 @@ final class TiebaFeedRowMediaItemView: UIView {
   ) {
     layer.cornerRadius = cornerRadius
     layer.cornerCurve = .continuous
+    imageView.layer.cornerRadius = cornerRadius
+    imageView.layer.cornerCurve = .continuous
     imageView.contentMode = contentMode
     backgroundColor = palette.placeholder
 
@@ -151,16 +150,13 @@ final class TiebaFeedRowMediaItemView: UIView {
     syncContextMenuInteraction()
 
     longBadge.isHidden = media?.isLong != true
-    gifBadge.isHidden = true
     if !longBadge.isHidden { longBadge.sizeToFit() }
-    // GIF 角标：HEAD 探测零流量判定；探测目标是动图档（src_pic），命中即亮标。
-    // 卡片只标不播——播放入口在进帖行与大图查看器（见 TiebaNuke「GIF 三档」注）。
-    if !isVideoPoster {
-      gifProbeCandidates = [media?.animatedURL, media?.originURL]
-      probeGIFBadge()
-    } else {
-      gifProbeCandidates = []
+    let candidates: [URL?] = isVideoPoster ? [] : [media?.animatedURL, media?.originURL, media?.url]
+    if candidates != gifCandidates {
+      resetGIF()
+      gifCandidates = candidates
     }
+    gifBadge.isHidden = gifURL == nil
 
     if remainingCount > 0 {
       moreOverlay.isHidden = false
@@ -173,36 +169,61 @@ final class TiebaFeedRowMediaItemView: UIView {
     playBadge.isHidden = !isVideoPoster
   }
 
-  /// GIF 探测代次：复用换内容后旧探测结果不再回贴角标。
-  private var gifProbeGeneration = 0
-  /// 本卡的 GIF 判定候选链（动图档 src_pic → 原图档 origin_pic）。
-  /// [修复 2026-10-06] 原来只探动图档：服务端没下发 src_pic 的卡片（历史/搜索/部分信息流）
-  /// 候选为空 → 一次都不探测 → 角标永远不亮。原图档在 GIF 时与动图档同字节（线上 25/25）。
-  private var gifProbeCandidates: [URL?] = []
+  private func resetGIF() {
+    gifProbe?.cancel()
+    gifProbe = nil
+    gifURL = nil
+    stopGIFLoad()
+    imageView.clipsToBounds = false
+    gifBadge.isHidden = true
+  }
 
-  private func probeGIFBadge() {
-    let candidates = gifProbeCandidates
-    guard candidates.contains(where: { $0 != nil }) else { return }
-    gifProbeGeneration += 1
-    let generation = gifProbeGeneration
-    Task { [weak self] in
-      guard await TiebaNuke.firstGIFURL(among: candidates) != nil else { return }
-      guard let self, self.gifProbeGeneration == generation,
-            self.gifProbeCandidates == candidates else { return }
+  func load(_ request: ImageRequest?) {
+    resetGIF()
+    requestedURL = request?.url
+    loadImage(with: request, options: TiebaNuke.options(processor: nil), into: imageView)
+    guard requestedURL != nil, !gifCandidates.isEmpty else { return }
+    gifProbe = Task { [weak self, gifCandidates] in
+      guard let url = await TiebaNuke.firstGIFURL(among: gifCandidates),
+            !Task.isCancelled, let self else { return }
+      self.gifURL = url
       self.gifBadge.isHidden = false
       self.gifBadge.sizeToFit()
+      self.startGIFIfReady()
       self.setNeedsLayout()
     }
   }
 
-  func load(_ request: ImageRequest?) {
-    requestedURL = request?.url
-    loadImage(with: request, options: TiebaNuke.options(processor: nil), into: imageView)
+  private func startGIFIfReady() {
+    guard let gifURL, !gifLoadStarted, window != nil, bounds.width > 1, bounds.height > 1 else { return }
+    gifLoadStarted = true
+    let target = CGSize(width: min(bounds.width, pixelWidth > 0 ? pixelWidth : bounds.width),
+                        height: min(bounds.height, pixelHeight > 0 ? pixelHeight : bounds.height))
+    tiebaLoadGifImage(gifURL, targetSize: target, contentMode: imageView.contentMode,
+                      frameBufferSize: 8, into: imageView,
+                      isStale: { [weak self] in self?.gifURL != gifURL })
+  }
+
+  private func stopGIFLoad() {
+    guard gifLoadStarted else { return }
+    tiebaCancelGifLoad(imageView)
+    imageView.gifPlayer.recycle()
+    gifLoadStarted = false
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window == nil {
+      stopGIFLoad()
+    } else {
+      startGIFIfReady()
+    }
   }
 
   override func layoutSubviews() {
     super.layoutSubviews()
     imageView.frame = bounds
+    startGIFIfReady()
     moreOverlay.frame = bounds
     moreLabel.frame = moreOverlay.bounds
     playBadge.frame = CGRect(

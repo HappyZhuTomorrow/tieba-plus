@@ -33,9 +33,11 @@ extension TiebaFeedRowView {
       placedToken = nil
       textCanvas.clear()
     }
-    if let old = model, old.mediaIsStack || fetched.mediaIsStack {
+    if let old = model {
       sameRow = sameRow && old.threadId == fetched.threadId && old.media == fetched.media
         && old.stackCardSizes == fetched.stackCardSizes && old.showsImageContextMenu == fetched.showsImageContextMenu
+        && old.showsMedia == fetched.showsMedia && old.mediaIsGrid == fetched.mediaIsGrid
+        && old.mediaIsStrip == fetched.mediaIsStrip && old.videoPosterURL == fetched.videoPosterURL
     }
     if sameRow {
       // 行字典逐字未变的行复用同一模型实例：没有任何内容需要重配（点赞/展开只

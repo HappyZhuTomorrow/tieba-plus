@@ -508,8 +508,7 @@ public enum TiebaNuke {
   //   字节）· origin_src=原图；动态页 big_pic=静态档 · src_pic=动图档 · origin_pic。
   //   （CDN 对 GIF 不重采样：动图各档字节相同，原样用最小档。）
   // - HEAD 动图档返回 Content-Type: image/gif——零字节下载即可判定。
-  // 消费口径：卡片显示静态档 + HEAD 判角标；进帖/查看器拉动图档播放；「查看原图」
-  // 走 originSrc（GIF 与原图同字节，命中缓存秒切）。
+  // 列表和帖子先显示封面，找到动图档后在原位置播放。
 
   /// 探测结果缓存（会话级；进程内字典即可，HEAD 本身零 body，别为它落盘）。
   ///
@@ -584,12 +583,11 @@ public enum TiebaNuke {
   /// 25 张动图）：服务端对 GIF 没有任何元数据标记，判定只能看响应字节；而**显示档**
   /// （帖页 cdn_src 的 g=0 档）对其中 15/25 张返回的是静态 JPEG——只探显示档必然漏判；
   /// 动图档 big_cdn_src 与 原图档 origin_src 各自 25/25 命中（两者字节相同）。
-  /// 候选由调用方按「有独立动图档就只探它，没有才补原图档」构造（见
-  /// TiebaPostRowText.gifProbeCandidates / TiebaPhotoBrowserImageLoader.gifProbeCandidates）：
-  /// 常态一张图只花一次 HEAD，不放大列表的探测流量。
+  /// 依次尝试服务端提供的动图、原图和显示地址，命中即结束。
   public static func firstGIFURL(among candidates: [URL?]) async -> URL? {
     var seen = Set<URL>()
     for candidate in candidates {
+      guard !Task.isCancelled else { return nil }
       guard let url = candidate, seen.insert(url).inserted else { continue }
       if await probeGIF(url) == true { return url }
     }

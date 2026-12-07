@@ -418,8 +418,14 @@ final class TiebaGIFPauseGate {
     ///
     /// `.offscreen` 不算：它是播放器从 `isOnScreen` 推出来的软暂停，一旦据此停表就再也没人
     /// 发现视图回到屏幕上了（cell 复用时 apply() 会早退，不会有人重新装表）。
-    var isPaused: Bool {
-        return self.reasons.contains { $0 != .offscreen }
+    func isPaused(inPhotoBrowser: Bool) -> Bool {
+        self.reasons.contains { reason in
+            switch reason {
+            case .offscreen: return false
+            case .modalOverlay: return !inPhotoBrowser
+            case .memoryPressure, .lowPower: return true
+            }
+        }
     }
 
     /// 当前生效的原因（自检/测试用）。
@@ -569,7 +575,10 @@ final class TiebaGIFPlayer {
     /// 的一块可回收内存。登记与注销同寿命于视图（一图一个播放器），无高频写入。
     private static var livePlayers: [WeakBox] = []
 
-    init() {
+    private let inPhotoBrowser: Bool
+
+    init(inPhotoBrowser: Bool = false) {
+        self.inPhotoBrowser = inPhotoBrowser
         Self.livePlayers.removeAll { $0.player == nil }
         Self.livePlayers.append(WeakBox(player: self))
     }
@@ -723,7 +732,7 @@ final class TiebaGIFPlayer {
     private func startLink() {
         guard self.link == nil else { return }
         // 全局硬暂停期间不起表：否则刚装上就被 tick 第一行摘掉，白转一拍（且每次都得重排解码）。
-        guard !TiebaGIFPauseGate.shared.isPaused else { return }
+        guard !TiebaGIFPauseGate.shared.isPaused(inPhotoBrowser: inPhotoBrowser) else { return }
         self.link = TiebaSharedDisplayLinkDriver.shared.add(framesPerSecond: .fps(60)) { [weak self] duration in
             self?.tick(duration: Double(duration))
         }
@@ -737,7 +746,7 @@ final class TiebaGIFPlayer {
     ///   · 离屏（.offscreen）→ 表始终不停，复位在 tick 里（`didPurgeWhileOffscreen = false`），
     ///     因为 tick 是唯一的回屏检测点。两套状态各管一段，互不覆盖。
     private func applyPauseState() {
-        if TiebaGIFPauseGate.shared.isPaused {
+        if TiebaGIFPauseGate.shared.isPaused(inPhotoBrowser: inPhotoBrowser) {
             self.stop()
             return
         }

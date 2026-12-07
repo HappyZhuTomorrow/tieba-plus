@@ -119,14 +119,22 @@ enum TiebaPhotoBrowserImageLoader {
 
   static func original(_ item: TiebaPhotoItem) async throws -> Original {
     let url = TiebaNuke.secureURL(item.originUrl ?? item.url)
+    let alternate = item.animatedUrl.map(TiebaNuke.secureURL)
     // 部分帖子把动画放在独立地址，原图地址只返回静态封面。
-    if let alternate = item.animatedUrl.map(TiebaNuke.secureURL), alternate != url,
+    if let alternate, alternate != url,
        await TiebaNuke.probeGIF(alternate) == true {
       try Task.checkCancellation()
       if let animation = try? await loadOriginal(at: alternate) { return animation }
     }
     try Task.checkCancellation()
-    return try await loadOriginal(at: url)
+    let original = try await loadOriginal(at: url)
+    let display = TiebaNuke.secureURL(item.url)
+    if !TiebaNuke.isGIFContainer(original.container), display != url, display != alternate,
+       await TiebaNuke.probeGIF(display) == true {
+      try Task.checkCancellation()
+      if let animation = try? await loadOriginal(at: display) { return animation }
+    }
+    return original
   }
 
   private static func loadOriginal(at url: URL) async throws -> Original {

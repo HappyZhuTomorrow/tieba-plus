@@ -207,7 +207,7 @@ final class TiebaPhotoBrowserImageCell: JXZoomImageCell {
     }
   }
 
-  private let gifPlayer = TiebaGIFPlayer()
+  private let gifPlayer = TiebaGIFPlayer(inPhotoBrowser: true)
 
   /// 播放当前页的 GIF。帧尺寸**只降不升**（资源纪律）：目标 = min(展示像素, 源像素)。
   /// 源像素就是显示分辨率上限，重采样到更大只是白占内存；大图 GIF 随之按屏幕尺寸降采样。

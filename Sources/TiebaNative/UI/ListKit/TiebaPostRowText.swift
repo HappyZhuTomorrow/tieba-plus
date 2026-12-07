@@ -413,29 +413,12 @@ private final class TiebaEmoticonRunDelegate {
     return nil
   }
 
-  /// 列表展示档：all_origin 用原图，其余用服务端显示档（src = cdn_src，对 GIF
-  /// 即 g=0 静态档；CDN 的 sign 绑定变换段，客户端不许改写，见 TiebaNuke「GIF
-  /// 三档」注）。
-  /// GIF 判定候选链（列表行用；按可靠度排序，去重由 TiebaNuke.firstGIFURL 做）。
-  ///
-  /// 线上取证（2026-10-06，用户报的 p/11060036651 全量 29 图 / 25 张动图）：
-  /// - 动图档 big_cdn_src（w=1920）对动图 **25/25** 返回 image/gif，且 HEAD 头与 GET
-  ///   字节魔数 116/116 无分歧（同一 URL 的 HEAD/GET 不会不一致）；
-  /// - 显示档 cdn_src（g=0 档）只有 **10/25** 是动图字节，其余 15 张是静态 JPEG
-  ///   —— 谁拿它做判定，谁就漏判六成；
-  /// - 原图档 origin_src 对动图 **25/25** 命中（与动图档同字节）。
-  ///
-  /// 因此口径：**有独立动图档 → 只探它**（一张图一次 HEAD，列表探测流量与改动前一致）；
-  /// 只有"服务端没给动图档、bigSrc 回落到显示档"时才补一次原图档，
-  /// 堵住"显示档是静态 JPEG"这条结构性漏判。
+  /// 部分图片的大图档是静态封面，继续探测原图与显示档；重复 URL 由 firstGIFURL 跳过。
   static func gifProbeCandidates(_ image: TiebaThreadImage) -> [URL?] {
     let display = image.src.isEmpty ? nil : TiebaPhotoItem.normalizedURL(image.src)
     let animated = image.bigSrc.isEmpty ? nil : TiebaPhotoItem.normalizedURL(image.bigSrc)
     let origin = image.originSrc.isEmpty ? nil : TiebaPhotoItem.normalizedURL(image.originSrc)
-    guard let animated, animated != display else {
-      return [display, origin]
-    }
-    return [animated]
+    return [animated, origin, display]
   }
 
   private static func segmentText(_ segment: TiebaThreadContentSegment) -> String {

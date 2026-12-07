@@ -6,8 +6,8 @@ final class TiebaFeedPhotoStack: UIView, UIGestureRecognizerDelegate, TiebaHoriz
   private let counter = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
   private let countLabel = UILabel()
   private let controls = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
-  private let previous = UIButton(type: .system)
-  private let next = UIButton(type: .system)
+  private let previousButton = UIButton(type: .system)
+  private let nextButton = UIButton(type: .system)
   private var items: [Int: TiebaFeedRowMediaItemView] = [:]
   private weak var row: TiebaFeedRowView?
   private var position: CGFloat = 0
@@ -30,7 +30,7 @@ final class TiebaFeedPhotoStack: UIView, UIGestureRecognizerDelegate, TiebaHoriz
     countLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
     countLabel.textAlignment = .center
     counter.contentView.addSubview(countLabel)
-    for (button, symbol) in [(previous, "chevron.left"), (next, "chevron.right")] {
+    for (button, symbol) in [(previousButton, "chevron.left"), (nextButton, "chevron.right")] {
       button.setImage(UIImage(systemName: symbol, withConfiguration:
         UIImage.SymbolConfiguration(pointSize: 12, weight: .bold)), for: .normal)
       button.tintColor = .label
@@ -123,8 +123,8 @@ final class TiebaFeedPhotoStack: UIView, UIGestureRecognizerDelegate, TiebaHoriz
     counter.layer.cornerRadius = 11
     controls.frame = CGRect(x: frame.maxX - 80, y: frame.maxY - 38, width: 72, height: 30)
     controls.layer.cornerRadius = 15
-    previous.frame = CGRect(x: 0, y: 0, width: 36, height: 30)
-    next.frame = previous.frame.offsetBy(dx: 36, dy: 0)
+    previousButton.frame = CGRect(x: 0, y: 0, width: 36, height: 30)
+    nextButton.frame = previousButton.frame.offsetBy(dx: 36, dy: 0)
     counter.layer.zPosition = 3
     controls.layer.zPosition = 3
   }
@@ -175,7 +175,7 @@ final class TiebaFeedPhotoStack: UIView, UIGestureRecognizerDelegate, TiebaHoriz
     }
   }
 
-  @objc private func stepped(_ sender: UIButton) { step(sender === previous ? -1 : 1) }
+  @objc private func stepped(_ sender: UIButton) { step(sender === previousButton ? -1 : 1) }
 
   func step(_ delta: Int) { settle(at: position.rounded() + CGFloat(delta)) }
 

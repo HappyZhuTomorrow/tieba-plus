@@ -108,7 +108,7 @@ public nonisolated final class TiebaFeedRowModel: @unchecked Sendable {
     return mediaIsGrid ? TiebaPostRowLayout.imageRadius : TiebaListAppearance.cardRadius
   }
 
-  /// 图片预取和上屏共用同一个请求，尺寸、圆角和像素倍率都参与 Nuke 缓存键。
+  /// 图片预取和上屏复用同尺寸的完整预览。
   @MainActor
   func mediaRequest(at index: Int, scale: CGFloat) -> ImageRequest? {
     guard showsMedia, index >= 0 else { return nil }
@@ -131,6 +131,11 @@ public nonisolated final class TiebaFeedRowModel: @unchecked Sendable {
     let processor: any ImageProcessing
     if size.height > 0 {
       guard size.width > 1, size.height > 1 else { return nil }
+      if media.indices.contains(index) {
+        let image = media[index]
+        return TiebaNuke.photoPreviewRequest(url, targetSize: size,
+          sourceSize: CGSize(width: image.width, height: image.height), scale: scale)
+      }
       processor = TiebaNuke.displayProcessor(targetSize: size, cornerRadius: mediaCornerRadius, scale: scale)
     } else {
       let pixels = geometry.contentWidth * scale

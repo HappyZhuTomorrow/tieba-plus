@@ -79,9 +79,9 @@ jobs:
           xcodebuild -showsdks
           swift --version
 
-      - name: Verify thread image preview matching
+      - name: Verify photo preview matching and zoom placement
         run: |
-          xcrun swiftc Sources/TiebaNative/Core/TiebaImageURL.swift docs/uikit-migration/harness/thread-image-preview.swift -o "$RUNNER_TEMP/thread-image-preview"
+          xcrun swiftc Sources/TiebaNative/Core/TiebaImageURL.swift Vendor/JXPhotoBrowser/Sources/JXZoomPlacement.swift docs/uikit-migration/harness/thread-image-preview.swift -o "$RUNNER_TEMP/thread-image-preview"
           "$RUNNER_TEMP/thread-image-preview"
 
       # Bazel 磁盘/仓库缓存：命中后整包十几秒（冷编约 100 s）。

@@ -385,6 +385,19 @@ public enum TiebaNuke {
   /// 会被解成远超方框的位图。
   public enum Mode { case fill, fit }
 
+  /// 整张预览保留原比例，裁切和圆角只作用在视图上。列表、进帖和全屏可共享同一份构图。
+  static func photoPreviewRequest(_ url: URL, targetSize: CGSize, sourceSize: CGSize, scale: CGFloat) -> ImageRequest {
+    var longest = max(targetSize.width, targetSize.height)
+    if sourceSize.width > 0, sourceSize.height > 0 {
+      let fill = max(targetSize.width / sourceSize.width, targetSize.height / sourceSize.height)
+      longest = max(sourceSize.width, sourceSize.height) * fill
+    }
+    let pixels = min(maxDecodePixelSize, max(1, ceil(longest * scale)))
+    var request = ImageRequest(url: secureURL(url))
+    request.thumbnail = .init(maxPixelSize: Float(pixels))
+    return request
+  }
+
   /// 显示档处理器（aspectFill 视图专用）：按视图**精确显示尺寸**下采样（cover
   /// 裁切）并把圆角烘焙进位图。两件事各自都是一次修正：
   ///   1. 旧口径是"正方形上界 + crop:false"，横图/长图会被解成远超显示尺寸的

@@ -129,14 +129,12 @@ func tiebaPostLoadImage(
   )
 }
 
-/// 显示档取图（aspectFill 视图专用）：位图 = 视图尺寸下的裁切结果，圆角也烘焙在
-/// 像素里，所以视图侧不需要 clipsToBounds（省掉每帧一次离屏合成），也不会把长图
-/// 解成远超显示尺寸的位图。视图必须已经摆好最终 frame（尺寸即入参来源）。
+/// 详情图片和列表占位图使用同一取景方式；两份位图均保留完整构图。
 @MainActor
 func tiebaPostLoadDisplayImage(
   _ url: URL?,
   targetSize: CGSize,
-  cornerRadius: CGFloat,
+  sourceSize: CGSize,
   scale: CGFloat,
   into imageView: UIImageView,
   placeholder: UIImage? = nil,
@@ -147,18 +145,15 @@ func tiebaPostLoadDisplayImage(
     imageView.image = nil
     return
   }
-  let processor = TiebaNuke.displayProcessor(targetSize: targetSize, cornerRadius: cornerRadius, scale: scale)
-  var options = TiebaNuke.options(processor: processor, transition: transition && placeholder == nil)
+  let request = TiebaNuke.photoPreviewRequest(url, targetSize: targetSize, sourceSize: sourceSize, scale: scale)
+  var options = TiebaNuke.options(processor: nil, transition: transition && placeholder == nil)
+  imageView.contentMode = .scaleAspectFill
   if let placeholder {
     // Nuke 会在视图上保存 options。让视图直接持有预览，详情图替换后即可释放。
-    imageView.contentMode = .scaleAspectFit
     imageView.image = placeholder
     options.isPrepareForReuseEnabled = false
-  } else {
-    imageView.contentMode = .scaleAspectFill
   }
-  options.contentModes = .init(success: .scaleAspectFill, failure: .scaleAspectFit, placeholder: .scaleAspectFit)
-  loadImage(with: TiebaNuke.secureURL(url), options: options, into: imageView)
+  loadImage(with: request, options: options, into: imageView)
 }
 
 /// 单图 fit 显示档（aspectFit 视图专用）：fit 缩放 + 圆角烘焙进位图（见

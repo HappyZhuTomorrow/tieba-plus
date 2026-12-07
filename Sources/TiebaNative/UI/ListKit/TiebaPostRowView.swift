@@ -477,7 +477,6 @@ final class TiebaPostRowView: UIView {
       view.prepareForGIFReuse()
       view.image = nil
       view.alpha = 1
-      view.clipsToBounds = false
     }
     for view in imagePlaceholderViews { view.isHidden = true }
     for node in subPostTextNodes { node.attributedText = nil }
@@ -858,6 +857,7 @@ final class TiebaPostRowView: UIView {
 
   private func makeImageView(cornerRadius: CGFloat) -> TiebaGIFImageView {
     let view = TiebaGIFImageView()
+    view.clipsToBounds = true
     view.contentMode = .scaleAspectFill
     view.layer.cornerRadius = cornerRadius
     view.layer.cornerCurve = .continuous
@@ -903,7 +903,7 @@ final class TiebaPostRowView: UIView {
       tiebaPostLoadDisplayImage(
         model.preferences.displayURL(for: image),
         targetSize: view.bounds.size,
-        cornerRadius: view.layer.cornerRadius,
+        sourceSize: CGSize(width: image.width, height: image.height),
         scale: max(traitCollection.displayScale, 1),
         into: view,
         placeholder: threadSnapshot?.thumbnail(for: image),

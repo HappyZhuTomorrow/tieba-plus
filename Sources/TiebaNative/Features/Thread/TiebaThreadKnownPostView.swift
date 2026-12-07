@@ -177,8 +177,7 @@ final class TiebaThreadKnownPostView: UIView {
       // layoutSubviews 里读 imageView.bounds 还是 0（约束逐层下推），图片永远
       // 取不到——用户报的"占位卡里没有图片"。自己布局完再取，尺寸必然成立。
       imageView.onLayout = { [weak self] in self?.loadImageIfNeeded() }
-      // 圆角在图片管线里烘焙进像素（见 TiebaNuke.displayProcessor）：本层不再
-      // clipsToBounds，省掉每帧一次离屏合成；cornerRadius 只服务占位底色。
+      imageView.clipsToBounds = true
       imageView.layer.cornerRadius = 10
       imageView.layer.cornerCurve = .continuous
       imageView.translatesAutoresizingMaskIntoConstraints = false
@@ -218,9 +217,7 @@ final class TiebaThreadKnownPostView: UIView {
     ])
   }
 
-  /// 首图按"视图最终尺寸"取图（下采样 + 烘焙圆角都在管线里）：宽度只有布局后
-  /// 才知道，所以由图片视图**自身**布局结束时触发（见 TiebaKnownPostImageView）。
-  /// 宽度变化（旋屏/分屏）按新尺寸重取。
+  /// 布局或列宽变化后按当前尺寸取完整预览。
   private func loadImageIfNeeded() {
     guard let url = snapshot.imageURL, imageAspect > 0 else { return }
     let width = imageView.bounds.width
@@ -228,25 +225,13 @@ final class TiebaThreadKnownPostView: UIView {
     imageViewWidth = width
     let height = imageHeight(forWidth: width)
     let scale = max(traitCollection.displayScale, 1)
-    loadImage(
-      with: TiebaNuke.secureURL(url),
-      options: TiebaNuke.options(
-        processor: TiebaNuke.displayProcessor(
-          targetSize: CGSize(width: width, height: height),
-          cornerRadius: imageView.layer.cornerRadius,
-          scale: scale
-        ),
-        transition: true
-      ),
-      into: imageView
-    )
+    tiebaPostLoadDisplayImage(url, targetSize: CGSize(width: width, height: height),
+                              sourceSize: CGSize(width: snapshot.imageWidth, height: snapshot.imageHeight),
+                              scale: scale, into: imageView, placeholder: imageView.image, transition: true)
   }
 }
 
-/// 取图必须在**自身**布局之后：显示档处理器的位图按视图最终尺寸裁切、圆角也烘焙
-/// 在像素里（见 TiebaNuke.displayProcessor），尺寸错了整张图就错。已知主贴卡的
-/// 图片是 card → stack → imageView 的第三层，外层视图的 layoutSubviews 触发时
-/// 它还没拿到 frame，所以由它自己布局结束时回调。
+/// 宿主需要在图片视图完成布局后读取它的显示尺寸。
 private final class TiebaKnownPostImageView: UIImageView {
   var onLayout: (() -> Void)?
 

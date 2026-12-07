@@ -11,6 +11,7 @@ final class TiebaPhotoBrowserSession: NSObject, @preconcurrency JXPhotoBrowserDe
   let initialIndex: Int
   let contextTitle: String?
   private var openingPreview: UIImage?
+  private weak var openingImageView: UIImageView?
   private var viewedOriginalURLs: [Int: URL] = [:]
   private weak var host: UIViewController?
   private(set) var browser: TiebaPhotoBrowserViewController?
@@ -57,8 +58,9 @@ final class TiebaPhotoBrowserSession: NSObject, @preconcurrency JXPhotoBrowserDe
   func start() -> Bool {
     guard let host, let window = host.view.window, host.view.tiebaIsOnScreen else { return false }
     let frame = sourceFrameProvider?(initialIndex) ?? transitionFrame
-    if openingPreview == nil, let frame {
-      openingPreview = Self.imageView(matching: frame, in: window)?.image
+    if let frame {
+      openingImageView = Self.imageView(matching: frame, image: openingPreview, in: window)
+      openingPreview = openingPreview ?? openingImageView?.image
     }
     present(from: host, frame: frame)
     return true
@@ -85,6 +87,7 @@ final class TiebaPhotoBrowserSession: NSObject, @preconcurrency JXPhotoBrowserDe
     browser.onSafeAreaInsetsDidChange = { [weak self] insets in self?.actions.updatePillBottomInset(insets.bottom) }
     browser.onDidAppear = { [weak self] in
       guard let self else { return }
+      self.openingImageView = nil
       self.sourceThumbnailView?.image = nil
       // 展示完成回调只发一次（viewDidAppear 在转场动画结束后才到）。
       let presented = self.onPresented
@@ -146,13 +149,13 @@ final class TiebaPhotoBrowserSession: NSObject, @preconcurrency JXPhotoBrowserDe
   }
 
   private func installSourceThumbnail(hostView: UIView, frame: CGRect?, image: UIImage) {
-    guard let window = hostView.window, let frame, !frame.isNull, !frame.isInfinite,
+    guard let frame, !frame.isNull, !frame.isInfinite,
           frame.width >= 2, frame.height >= 2 else { return }
     let source = UIImageView(frame: hostView.convert(frame, from: nil))
     source.image = image
     source.contentMode = .scaleAspectFill
     source.clipsToBounds = true
-    source.layer.cornerRadius = Self.cornerRadius(at: frame, in: window)
+    source.layer.cornerRadius = Self.cornerRadius(of: openingImageView)
     source.layer.cornerCurve = .continuous
     source.isHidden = true
     hostView.addSubview(source)
@@ -160,33 +163,28 @@ final class TiebaPhotoBrowserSession: NSObject, @preconcurrency JXPhotoBrowserDe
     sourceThumbnailInitialFrame = source.frame
   }
 
-  private static func imageView(matching rect: CGRect, in window: UIWindow) -> UIImageView? {
-    let center = CGPoint(x: rect.midX, y: rect.midY)
-    return bestImageView(in: window) { _, frame in
-      guard abs(frame.width - rect.width) <= 2, abs(frame.height - rect.height) <= 2,
-            abs(frame.midX - center.x) <= 2, abs(frame.midY - center.y) <= 2 else {
-        return nil
+  private static func imageView(matching rect: CGRect, image: UIImage?, in window: UIWindow) -> UIImageView? {
+    return bestImageView(in: window) { view, frame in
+      let overlap = frame.intersection(rect)
+      guard !overlap.isNull, !overlap.isEmpty else { return nil }
+      if let image {
+        // 横滑带在边缘只露出部分卡片。通过实际位图定位整格，保留它在视口中的偏移。
+        guard view.image === image else { return nil }
+      } else {
+        guard abs(frame.width - rect.width) <= 2, abs(frame.height - rect.height) <= 2,
+              abs(frame.midX - rect.midX) <= 2, abs(frame.midY - rect.midY) <= 2 else { return nil }
       }
-      return -hypot(frame.midX - center.x, frame.midY - center.y)
+      return overlap.width * overlap.height / max(frame.width * frame.height, 1)
     }
   }
 
-  /// 转场起点的圆角（10-10）：找窗口里与该矩形同尺寸的图片视图，再沿父链找**最近一个
-  /// 真的在裁剪且圆角非 0** 的视图 —— 圆角常常挂在容器上（图片视图自己 masksToBounds
-  /// 为 false），只读图片视图本身会漏掉。
-  /// 找不到 / 全为 0 → 0（矩形本来就不是圆角图，方角就是正确起手形）。
-  private static func cornerRadius(at rect: CGRect, in window: UIWindow) -> CGFloat {
-    guard let view = imageView(matching: rect, in: window) else { return 0 }
+  private static func cornerRadius(of view: UIView?) -> CGFloat {
     var current: UIView? = view
     var unclipped: CGFloat = 0
     while let candidate = current {
       let radius = candidate.layer.cornerRadius
       if radius > 0 {
         if candidate.clipsToBounds { return radius }
-        // 列表行/回复格的圆角是**烘焙进位图**的：图片视图自己 clipsToBounds = false，
-        // 只留 cornerRadius 给占位底色（见 TiebaPostRowView 的挂图注释）。
-        // 视觉上那张图就是圆角的，所以这里要记下来当兜底 —— 否则转场终点是方角，
-        // 落地那一帧真缩略图的四角才"啪"地补上。
         if unclipped == 0 { unclipped = radius }
       }
       current = candidate.superview
@@ -278,6 +276,10 @@ final class TiebaPhotoBrowserSession: NSObject, @preconcurrency JXPhotoBrowserDe
   /// 列表又动过，大图就会飞回"原位置隔壁"再闪回真缩略图（真机实证）。
   /// 其余页算不到 → nil，框架降级 Fade（绝不能退回被点图的矩形：那会飞回错误的图）。
   func photoBrowser(_ browser: JXPhotoBrowserViewController, thumbnailViewAt index: Int) -> UIView? {
+    if index == initialIndex, let openingImageView, openingImageView.window != nil,
+       openingImageView.image === openingPreview {
+      return openingImageView
+    }
     guard let thumbnail = sourceThumbnailView else { return nil }
     if let container = thumbnail.superview,
        let rect = sourceFrameProvider?(index),

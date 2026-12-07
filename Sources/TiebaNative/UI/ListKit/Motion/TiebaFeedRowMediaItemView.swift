@@ -49,12 +49,7 @@ final class TiebaFeedRowMediaItemView: UIView {
 
   override init(frame: CGRect) {
     super.init(frame: frame)
-    // 不再 clipsToBounds：静态图的圆角由管线烘焙进位图（displayProcessor/
-    // fitDisplayProcessor，位图与显示框逐像素等价），裁切挂在每帧离屏合成上
-    // （仓内 TiebaPostRowView 同结论）。GIF 档例外：tiebaLoadGifImage 里临时
-    // 开回 clipsToBounds（帧不烘焙圆角）。cornerRadius 仍保留——它裁的是本层
-    // 占位底色（纯色随圆角自动剪裁，不需要 masksToBounds）。
-    clipsToBounds = false
+    imageView.clipsToBounds = true
     backgroundColor = palette.placeholder
     imageView.contentMode = .scaleAspectFill
     addSubview(imageView)
@@ -174,7 +169,6 @@ final class TiebaFeedRowMediaItemView: UIView {
     gifProbe = nil
     gifURL = nil
     stopGIFLoad()
-    imageView.clipsToBounds = false
     gifBadge.isHidden = true
   }
 

@@ -2253,14 +2253,10 @@ extension TiebaKindListContentView: UICollectionViewDataSourcePrefetching {
         : TiebaNuke.resizeProcessor(targetPixelSize: pixel)
       appendRequest(ImageRequest(url: TiebaNuke.secureURL(url), processors: [processor]))
     }
-    /// 显示档预取：与展示侧（tiebaPostLoadDisplayImage）传入同一组参数 ⇒ 同一
-    /// 处理器 ⇒ 同一缓存键；尺寸/圆角不同就是另一次解码，不能只按 URL 去重。
-    /// URL 不加工（显示档 = 服务端原样字段；CDN 的 sign 绑定变换段，改写会被
-    /// 打回占位图，见 TiebaNuke「GIF 三档」注）。
-    func appendDisplay(_ url: URL?, size: CGSize, radius: CGFloat) {
+    func appendDisplay(_ image: TiebaThreadImage, url: URL?, size: CGSize) {
       guard let url, size.width > 1, size.height > 1 else { return }
-      let processor = TiebaNuke.displayProcessor(targetSize: size, cornerRadius: radius, scale: scale)
-      appendRequest(ImageRequest(url: TiebaNuke.secureURL(url), processors: [processor]))
+      appendRequest(TiebaNuke.photoPreviewRequest(url, targetSize: size,
+        sourceSize: CGSize(width: image.width, height: image.height), scale: scale))
     }
     for path in indexPaths {
       switch kind(at: path.item, pageKey: pageKey) {
@@ -2285,10 +2281,10 @@ extension TiebaKindListContentView: UICollectionViewDataSourcePrefetching {
               row.preferences.imageLoadType != "all_no" else { continue }
         append(row.avatarURL, maxPixel: row.plan.avatarFrame.width * scale, mode: .fill)
         if let firstSize = row.plan.stackCardSizes.first, let image = row.images.first {
-          appendDisplay(row.preferences.displayURL(for: image), size: firstSize, radius: TiebaPhotoStackLayout.cornerRadius)
+          appendDisplay(image, url: row.preferences.displayURL(for: image), size: firstSize)
         }
         for (image, frame) in zip(row.images, row.plan.imageItemFrames) {
-          appendDisplay(row.preferences.displayURL(for: image), size: frame.size, radius: TiebaPostRowLayout.imageRadius)
+          appendDisplay(image, url: row.preferences.displayURL(for: image), size: frame.size)
         }
       case .simple, .none:
         guard let row = simpleModel(at: path.item) else { continue }

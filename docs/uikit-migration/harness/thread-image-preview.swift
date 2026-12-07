@@ -20,5 +20,20 @@ enum ThreadImagePreviewRegression {
     precondition(previews[key("https://imgsrc.baidu.com/avatar/\(first).jpg")] == nil)
     precondition(key("https://imgsrc.baidu.com/forum/show.jpg?id=1") != key("https://imgsrc.baidu.com/forum/show.jpg?id=2"))
     print("PASS: thread preview identity across CDN variants, reordered photos and unrelated URLs")
+
+    let screen = CGRect(x: 0, y: 0, width: 400, height: 800)
+    let portrait = CGSize(width: 400, height: 720)
+    let card = CGRect(x: -40, y: 200, width: 200, height: 150)
+    let start = JXZoomPlacement(imageSize: portrait, frame: card, clip: screen, aspectFill: true)!
+    precondition(start.window == CGRect(x: 0, y: 200, width: 160, height: 150))
+    precondition(start.image == CGRect(x: -40, y: -105, width: 200, height: 360))
+    let end = JXZoomPlacement(imageSize: portrait, frame: screen, clip: screen, aspectFill: false)!
+    precondition(end.window == CGRect(x: 0, y: 40, width: 400, height: 720))
+    precondition(end.image == CGRect(origin: .zero, size: portrait))
+    let long = CGRect(x: 0, y: -120, width: 400, height: 2000)
+    let scrolled = JXZoomPlacement(imageSize: long.size, frame: long, clip: screen, aspectFill: false)!
+    precondition(scrolled.window == screen && scrolled.image == long)
+    precondition(JXZoomPlacement(imageSize: portrait, frame: card, clip: .zero, aspectFill: true) == nil)
+    print("PASS: clipped card, uncropped portrait and scrolled long-image zoom endpoints")
   }
 }

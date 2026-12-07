@@ -1,4 +1,8 @@
+#if canImport(CoreGraphics)
+import CoreGraphics
+#else
 import Foundation
+#endif
 
 /// window 是容器内可见的取景区域，image 是完整位图相对于该区域的位置。
 struct JXZoomPlacement {

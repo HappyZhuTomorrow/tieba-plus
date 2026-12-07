@@ -1322,6 +1322,14 @@ final class TiebaPostRowView: UIView {
 
   // MARK: 图片几何查询（查看器退出重算；本视图仍不装任何额外手势）
 
+  func displayedImage(at index: Int) -> UIImage? {
+    if let stack = photoStack, !stack.isHidden {
+      return (stack.items[index]?.view as? UIImageView)?.image
+    }
+    guard !imageScrollView.isHidden, imageViews.indices.contains(index) else { return nil }
+    return imageViews[index].image
+  }
+
   /// 行坐标下第 index 张图的当前可见矩形：frame 在 imageScrollView 内容坐标，
   /// convert 自动吃掉 contentOffset，再与滚动视口求交。nil = 越界/未挂载/
   /// 图片区隐藏/完全滑出视口，调用方据此走框架 Fade。

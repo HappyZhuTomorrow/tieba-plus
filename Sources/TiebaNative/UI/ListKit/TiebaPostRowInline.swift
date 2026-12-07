@@ -250,6 +250,8 @@ func tiebaLoadGifImage(
     view.contentMode = contentMode
     view.image = response.container.image
     guard let data = response.container.data else { return }
+    NotificationCenter.default.post(name: TiebaNuke.inlineGIFDidLoad, object: TiebaNuke.secureURL(url),
+                                    userInfo: ["container": response.container])
     // 首帧静态底已经赋值（上面一行），把它**当第 0 帧交给播放器**：否则播放器会为了
     // 第 0 帧再解一遍（实测 83 帧 / 2.83MB 的真实 GIF：首帧解码+重采样 4~45ms，白做），
     // 而那笔开销原来正好落在主线程上。查看器那条路径早就是这么做的（R3-3）。

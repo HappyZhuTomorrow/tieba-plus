@@ -10,10 +10,8 @@ final class TiebaPhotoBrowserSession: NSObject, @preconcurrency JXPhotoBrowserDe
   let items: [TiebaPhotoItem]
   let initialIndex: Int
   let contextTitle: String?
-  private var openingTask: Task<Void, Never>?
-  private var loadingButton: UIButton?
-  private var openingImage: TiebaPhotoBrowserImageLoader.Original?
-  private var hasAppeared = false
+  private var openingPreview: UIImage?
+  private var viewedOriginalURLs: [Int: URL] = [:]
   private weak var host: UIViewController?
   private(set) var browser: TiebaPhotoBrowserViewController?
   private let actions = TiebaPhotoBrowserActionController()
@@ -28,9 +26,6 @@ final class TiebaPhotoBrowserSession: NSObject, @preconcurrency JXPhotoBrowserDe
   private var sourceThumbnailView: UIImageView?
   /// 安装时的替身几何：翻回初始页且宿主算不出当前矩形时恢复。
   private var sourceThumbnailInitialFrame: CGRect?
-  private let prefetcher = ImagePrefetcher(
-    pipeline: TiebaNuke.pipeline, destination: .diskCache, maxConcurrentRequestCount: 2
-  )
   private var chrome: TiebaPhotoBrowserChromeOverlay?
   private var chromeVisible = true
   private var didFinish = false
@@ -39,6 +34,7 @@ final class TiebaPhotoBrowserSession: NSObject, @preconcurrency JXPhotoBrowserDe
     items: [TiebaPhotoItem],
     initialIndex: Int,
     transition: TiebaPhotoTransition,
+    sourceImage: UIImage?,
     sourceFrameProvider: TiebaPhotoBrowser.SourceFrameProvider?,
     onClose: (@MainActor @Sendable () -> Void)?,
     onPresented: (@MainActor @Sendable () -> Void)?,
@@ -49,6 +45,7 @@ final class TiebaPhotoBrowserSession: NSObject, @preconcurrency JXPhotoBrowserDe
     self.host = host
     self.contextTitle = transition.contextTitle
     self.transitionFrame = transition.frame
+    self.openingPreview = sourceImage
     self.sourceFrameProvider = sourceFrameProvider
     self.onClose = onClose
     self.onPresented = onPresented
@@ -58,68 +55,16 @@ final class TiebaPhotoBrowserSession: NSObject, @preconcurrency JXPhotoBrowserDe
   // MARK: 启动 / 收尾
 
   func start() -> Bool {
-    guard let host else { return false }
-    // UIViewController.view 在 Swift 里是隐式解包可选：显式标注类型避免
-    // `host.view.window` 被推成 Optional 链。
-    guard host.view.tiebaIsOnScreen else { return false }
-    let item = items[initialIndex]
-    openingTask = Task { [weak self] in
-      do {
-        let original = try await TiebaPhotoBrowserImageLoader.original(item)
-        guard !Task.isCancelled, let self else { return }
-        self.removeLoadingButton()
-        guard let host = self.host, host.view.tiebaIsOnScreen, TiebaTopViewController.find() === host else {
-          self.finish()
-          return
-        }
-        let sourceFrame: CGRect?
-        if let provider = self.sourceFrameProvider {
-          guard let rect = provider(self.initialIndex) else { self.finish(); return }
-          sourceFrame = rect
-        } else {
-          sourceFrame = self.transitionFrame
-        }
-        self.openingImage = original
-        self.present(from: host, frame: sourceFrame, image: original.container.image)
-      } catch {
-        guard !Task.isCancelled, let self else { return }
-        if let host = self.host, host.view.tiebaIsOnScreen, TiebaTopViewController.find() === host {
-          TiebaToast.show("原图加载失败，点图片重试", success: false)
-        }
-        self.finish()
-      }
+    guard let host, let window = host.view.window, host.view.tiebaIsOnScreen else { return false }
+    let frame = sourceFrameProvider?(initialIndex) ?? transitionFrame
+    if openingPreview == nil, let frame {
+      openingPreview = Self.imageView(matching: frame, in: window)?.image
     }
-    // 内存命中时直接放大，慢请求才显示可取消的加载提示。
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-      guard let self, !self.didFinish, self.browser == nil, let host = self.host,
-            host.view.tiebaIsOnScreen, TiebaTopViewController.find() === host else { return }
-      let button = UIButton(type: .system)
-      var config = UIButton.Configuration.filled()
-      config.title = "加载原图中 · 取消"
-      config.imagePadding = 8
-      config.showsActivityIndicator = true
-      config.baseBackgroundColor = .darkGray
-      config.baseForegroundColor = .white
-      config.cornerStyle = .capsule
-      button.configuration = config
-      button.addAction(UIAction { [weak self] _ in self?.finish() }, for: .touchUpInside)
-      button.translatesAutoresizingMaskIntoConstraints = false
-      host.view.addSubview(button)
-      NSLayoutConstraint.activate([
-        button.centerXAnchor.constraint(equalTo: host.view.centerXAnchor),
-        button.bottomAnchor.constraint(equalTo: host.view.safeAreaLayoutGuide.bottomAnchor, constant: -56),
-      ])
-      self.loadingButton = button
-    }
+    present(from: host, frame: frame)
     return true
   }
 
-  private func removeLoadingButton() {
-    loadingButton?.removeFromSuperview()
-    loadingButton = nil
-  }
-
-  private func present(from host: UIViewController, frame: CGRect?, image: UIImage) {
+  private func present(from host: UIViewController, frame: CGRect?) {
     let browser = TiebaPhotoBrowserViewController()
     browser.delegate = self
     browser.initialIndex = initialIndex
@@ -140,11 +85,7 @@ final class TiebaPhotoBrowserSession: NSObject, @preconcurrency JXPhotoBrowserDe
     browser.onSafeAreaInsetsDidChange = { [weak self] insets in self?.actions.updatePillBottomInset(insets.bottom) }
     browser.onDidAppear = { [weak self] in
       guard let self else { return }
-      self.hasAppeared = true
-      self.openingImage = nil
       self.sourceThumbnailView?.image = nil
-      (self.browser?.visibleCell() as? TiebaPhotoBrowserImageCell)?.startPendingGIF()
-      self.prefetchNeighbors(of: self.browser?.pageIndex ?? self.initialIndex)
       // 展示完成回调只发一次（viewDidAppear 在转场动画结束后才到）。
       let presented = self.onPresented
       self.onPresented = nil
@@ -152,14 +93,12 @@ final class TiebaPhotoBrowserSession: NSObject, @preconcurrency JXPhotoBrowserDe
     }
     self.browser = browser
 
-    installSourceThumbnail(hostView: host.view, frame: frame, image: image)
+    if let openingPreview { installSourceThumbnail(hostView: host.view, frame: frame, image: openingPreview) }
     let chrome = TiebaPhotoBrowserChromeOverlay(title: contextTitle)
     chrome.onClose = { [weak self] in self?.browser?.dismissSelf() }
-    chrome.onAction = { [weak self] action in
-      guard let self, let browser = self.browser else { return }
-      self.perform(action, index: browser.pageIndex, cell: browser.visibleCell() as? TiebaPhotoBrowserImageCell)
+    chrome.currentMenu = { [weak browser] in
+      (browser?.visibleCell() as? TiebaPhotoBrowserImageCell)?.imageMenu()
     }
-    chrome.onPageChanged = { [weak self] index in self?.prefetchNeighbors(of: index) }
     browser.addOverlay(chrome)
     self.chrome = chrome
 
@@ -194,11 +133,10 @@ final class TiebaPhotoBrowserSession: NSObject, @preconcurrency JXPhotoBrowserDe
     didFinish = true
     sourceThumbnailView?.removeFromSuperview()
     sourceThumbnailView = nil
-    openingTask?.cancel()
-    openingTask = nil
-    removeLoadingButton()
-    openingImage = nil
-    prefetcher.stopPrefetching()
+    for cell in browser?.collectionView.visibleCells ?? [] {
+      (cell as? TiebaPhotoBrowserImageCell)?.cancelLoading()
+    }
+    openingPreview = nil
     browser = nil
     // 关闭回调（宿主恢复打开期间暂停的状态）：与旧 onEvent 同时点、同线程（主）。
     let close = onClose
@@ -225,7 +163,8 @@ final class TiebaPhotoBrowserSession: NSObject, @preconcurrency JXPhotoBrowserDe
   private static func imageView(matching rect: CGRect, in window: UIWindow) -> UIImageView? {
     let center = CGPoint(x: rect.midX, y: rect.midY)
     return bestImageView(in: window) { _, frame in
-      guard abs(frame.width - rect.width) <= 2, abs(frame.height - rect.height) <= 2 else {
+      guard abs(frame.width - rect.width) <= 2, abs(frame.height - rect.height) <= 2,
+            abs(frame.midX - center.x) <= 2, abs(frame.midY - center.y) <= 2 else {
         return nil
       }
       return -hypot(frame.midX - center.x, frame.midY - center.y)
@@ -282,20 +221,6 @@ final class TiebaPhotoBrowserSession: NSObject, @preconcurrency JXPhotoBrowserDe
     return traitScale > 0 ? traitScale : 1
   }
 
-  private func prefetchNeighbors(of index: Int) {
-    prefetcher.stopPrefetching()
-    guard items.count > 1 else { return }
-    let neighbors = Set([(index + items.count - 1) % items.count, (index + 1) % items.count])
-    prefetcher.startPrefetching(with: neighbors.map {
-      TiebaNuke.secureURL(items[$0].originUrl ?? items[$0].url)
-    })
-  }
-
-  private func perform(_ action: TiebaPhotoBrowserAction, index: Int, cell: TiebaPhotoBrowserImageCell?) {
-    guard items.indices.contains(index) else { return }
-    actions.perform(action: action, url: cell?.displayedURL ?? items[index].originUrl ?? items[index].url)
-  }
-
   // MARK: JXPhotoBrowserDelegate
 
   func numberOfItems(in browser: JXPhotoBrowserViewController) -> Int {
@@ -313,10 +238,6 @@ final class TiebaPhotoBrowserSession: NSObject, @preconcurrency JXPhotoBrowserDe
     )
     if let imageCell = cell as? TiebaPhotoBrowserImageCell {
       imageCell.onSingleTap = { [weak self] in self?.toggleChrome() }
-      imageCell.onMenuAction = { [weak self, weak imageCell] action in
-        self?.perform(action, index: index, cell: imageCell)
-      }
-      imageCell.onLoadFailed = { [weak self] in self?.actions.showTransientFailure("图片加载失败") }
       imageCell.onDismissInteractionChange = { [weak self] interacting in
         self?.handleDismissInteraction(interacting)
       }
@@ -331,12 +252,15 @@ final class TiebaPhotoBrowserSession: NSObject, @preconcurrency JXPhotoBrowserDe
   ) {
     guard let imageCell = cell as? TiebaPhotoBrowserImageCell,
           items.indices.contains(index) else { return }
-    imageCell.configure(
-      item: items[index],
-      containerSize: browser.view.bounds.size,
-      original: index == initialIndex ? openingImage : nil,
-      deferGIFPlayback: !hasAppeared && index == initialIndex
-    )
+    let item = items[index]
+    imageCell.onMenuAction = { [weak self, weak imageCell] action in
+      self?.actions.perform(action: action, url: imageCell?.originalActionURL ?? item.originUrl ?? item.url)
+    }
+    imageCell.onOriginalLoaded = { [weak self] url in self?.viewedOriginalURLs[index] = url }
+    imageCell.onLoadFailed = { [weak self] in self?.actions.showTransientFailure("原图加载失败，可在菜单中重试") }
+    imageCell.configure(item: item, containerSize: browser.view.bounds.size,
+                        thumbnail: index == initialIndex ? openingPreview : nil,
+                        viewedOriginalURL: viewedOriginalURLs[index])
   }
 
   func photoBrowser(

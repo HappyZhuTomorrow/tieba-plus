@@ -518,6 +518,12 @@ public enum TiebaNuke {
   /// 同样的会话级字典，但互斥由运行时对象保证，`Sendable` 由编译器校验，`nonisolated(unsafe)` 消失。
   private static let gifProbeResults = TiebaMutex<[URL: Bool]>([:])
 
+  static func isKnownGIF(_ url: URL) -> Bool {
+    gifProbeResults.withLock { $0[url] == true }
+  }
+
+  static let inlineGIFDidLoad = Notification.Name("TiebaInlineGIFDidLoad")
+
   /// 零流量 GIF 判定：HEAD 看 Content-Type，头不明确时退到前 6 字节魔数。
   /// 探测目标必须是**动图档 URL**（帖页 big_cdn_src / 动态页 src_pic，服务端原样
   /// 字段，绝不能改写）——显示档对同一张 GIF 有 60% 是 g=0 静态 JPEG（线上取证见

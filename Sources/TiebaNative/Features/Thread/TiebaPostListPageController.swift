@@ -354,6 +354,7 @@ class TiebaPostListPageController: UIViewController {
       items: items,
       initialIndex: initialIndex,
       transition: TiebaPhotoTransition(frame: rect, contextTitle: contextTitle),
+      sourceImage: list.postImage(rowIndex: rowIndex, imageIndex: index),
       sourceFrameProvider: sourceProvider
     )
   }

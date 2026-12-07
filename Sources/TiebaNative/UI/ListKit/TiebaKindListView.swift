@@ -1613,6 +1613,11 @@ public final class TiebaKindListContentView: UIView {
     return cell.imageWindowRect(at: imageIndex)
   }
 
+  func postImage(rowIndex: Int, imageIndex: Int) -> UIImage? {
+    let path = IndexPath(item: rowIndex, section: 0)
+    return (collectionView.cellForItem(at: path) as? TiebaKindListPostCell)?.image(at: imageIndex)
+  }
+
   /// 图片长按「点预览进大图」：只受理仍在本页/在屏的 feed 行，几何用该格当前
   /// 窗口矩形（mediaWindowRect，与点图/退出重算同一份换算）；拿不到（行已复用、
   /// 图滑出视口）就不开——不另造几何。入口与点图完全相同（presentPhotoBrowser）。
@@ -1671,6 +1676,7 @@ public final class TiebaKindListContentView: UIView {
       items: plan.items,
       initialIndex: plan.initialIndex,
       transition: plan.transition,
+      sourceImage: (collectionView.cellForItem(at: indexPath) as? TiebaKindListFeedCell)?.mediaImage(atMediaIndex: media.index),
       sourceFrameProvider: { [weak self] pageIndex in
         // 页号 → 行内 media 下标（url 为 nil 被过滤时会错位）→ 当前可见矩形。
         guard let self, mediaIndexes.indices.contains(pageIndex) else { return nil }

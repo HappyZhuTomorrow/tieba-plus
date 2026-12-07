@@ -10,6 +10,7 @@ import UIKit
 /// public + Sendable：present（公开入口）的入参，跨主队列派发只带值。
 public struct TiebaPhotoItem: Sendable {
   let url: URL
+  let previewURL: URL
   let originUrl: URL?
   let animatedUrl: URL?
   let isLong: Bool
@@ -18,7 +19,7 @@ public struct TiebaPhotoItem: Sendable {
 
   public init(
     url: URL,
-    thumbUrl _: URL?,
+    thumbUrl: URL?,
     originUrl: URL? = nil,
     animatedUrl: URL? = nil,
     isGif _: Bool = false,
@@ -28,6 +29,7 @@ public struct TiebaPhotoItem: Sendable {
     canViewOriginal _: Bool = false
   ) {
     self.url = url
+    self.previewURL = TiebaNuke.secureURL(thumbUrl ?? url)
     self.originUrl = originUrl
     self.animatedUrl = animatedUrl
     self.isLong = isLong
@@ -36,10 +38,12 @@ public struct TiebaPhotoItem: Sendable {
   }
 
   init?(image: TiebaThreadImage) {
-    guard let url = Self.normalizedURL(image.originSrc) ?? Self.normalizedURL(image.src)
-      ?? Self.normalizedURL(image.bigSrc) else { return nil }
+    let display = Self.normalizedURL(image.src)
+    let big = Self.normalizedURL(image.bigSrc)
+    let origin = Self.normalizedURL(image.originSrc)
+    guard let url = display ?? big ?? origin else { return nil }
     self.init(
-      url: url, thumbUrl: nil, animatedUrl: Self.normalizedURL(image.bigSrc),
+      url: url, thumbUrl: display, originUrl: origin ?? big, animatedUrl: big,
       isLong: image.isTall, width: image.width, height: image.height
     )
   }
@@ -112,37 +116,49 @@ enum TiebaPhotoBrowserError: LocalizedError {
 /// 闭包式 loadData 无 queue 参数，见 Deprecated.swift）。
 /// ⚠️ 依赖：TiebaNative.podspec 必须加 s.dependency 'Nuke/Core'，否则 import 失败。
 enum TiebaPhotoBrowserImageLoader {
-  struct Original: Sendable {
+  struct LoadedImage: Sendable {
     let url: URL
     let container: ImageContainer
   }
 
-  static func original(_ item: TiebaPhotoItem) async throws -> Original {
+  /// 复用行内已下载的动画和展示图。仅翻到没有缩略图的新页时，允许取独立的预览档。
+  static func preview(_ item: TiebaPhotoItem, hasThumbnail: Bool) async throws -> LoadedImage {
+    for case let url? in [item.animatedUrl, item.originUrl, item.previewURL] {
+      let url = TiebaNuke.secureURL(url)
+      if TiebaNuke.isKnownGIF(url), let gif = try? await loadImage(at: url, cacheOnly: true),
+         TiebaNuke.isGIFContainer(gif.container) { return gif }
+      try Task.checkCancellation()
+    }
+    let originalURL = TiebaNuke.secureURL(item.originUrl ?? item.url)
+    return try await loadImage(at: item.previewURL, cacheOnly: hasThumbnail || item.previewURL == originalURL)
+  }
+
+  static func original(_ item: TiebaPhotoItem) async throws -> LoadedImage {
     let url = TiebaNuke.secureURL(item.originUrl ?? item.url)
     let alternate = item.animatedUrl.map(TiebaNuke.secureURL)
     // 部分帖子把动画放在独立地址，原图地址只返回静态封面。
     if let alternate, alternate != url,
        await TiebaNuke.probeGIF(alternate) == true {
       try Task.checkCancellation()
-      if let animation = try? await loadOriginal(at: alternate) { return animation }
+      if let animation = try? await loadImage(at: alternate) { return animation }
     }
     try Task.checkCancellation()
-    let original = try await loadOriginal(at: url)
+    let original = try await loadImage(at: url)
     let display = TiebaNuke.secureURL(item.url)
     if !TiebaNuke.isGIFContainer(original.container), display != url, display != alternate,
        await TiebaNuke.probeGIF(display) == true {
       try Task.checkCancellation()
-      if let animation = try? await loadOriginal(at: display) { return animation }
+      if let animation = try? await loadImage(at: display) { return animation }
     }
     return original
   }
 
-  private static func loadOriginal(at url: URL) async throws -> Original {
+  static func loadImage(at url: URL, cacheOnly: Bool = false) async throws -> LoadedImage {
     // 无 resize 处理器，保留捏合放大所需的原始像素和 GIF 播放所需的帧数据。
-    let request = ImageRequest(url: url)
+    let request = ImageRequest(url: url, options: cacheOnly ? [.returnCacheDataDontLoad] : [])
     let response = try await TiebaNuke.pipeline.imageTask(with: request).response
     guard !response.isPreview else { throw TiebaPhotoBrowserError.invalidImageData }
-    return Original(url: url, container: response.container)
+    return LoadedImage(url: url, container: response.container)
   }
 
   /// 原始字节 async 版（信息流图片动作与查看器共用：同一管线 → Referer/DataCache
@@ -192,8 +208,9 @@ enum TiebaPhotoBrowserImageLoader {
 enum TiebaPhotoBrowserAction {
   case share, save
 
-  @MainActor static func menu(perform: @escaping (Self) -> Void) -> UIMenu {
+  @MainActor static func menu(loadOriginal: UIAction, perform: @escaping (Self) -> Void) -> UIMenu {
     UIMenu(children: [
+      loadOriginal,
       UIAction(title: "分享图片", image: UIImage(systemName: "square.and.arrow.up")) { _ in perform(.share) },
       UIAction(title: "保存到相册", image: UIImage(systemName: "square.and.arrow.down")) { _ in perform(.save) },
     ])

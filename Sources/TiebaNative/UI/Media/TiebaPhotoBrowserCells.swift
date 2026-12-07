@@ -73,13 +73,18 @@ final class TiebaPhotoBrowserImageCell: JXZoomImageCell {
 
   var onSingleTap: (() -> Void)?
   var onMenuAction: ((TiebaPhotoBrowserAction) -> Void)?
+  var onOriginalLoaded: ((URL) -> Void)?
   var onLoadFailed: (() -> Void)?
   var onDismissInteractionChange: ((Bool) -> Void)?
 
   private let spinner = UIActivityIndicatorView(style: .large)
   private var loadTask: Task<Void, Never>?
-  private var pendingGIF: TiebaPhotoBrowserImageLoader.Original?
-  private(set) var displayedURL: URL?
+  private let noPreviewLabel = UILabel()
+  private var pendingGIF: TiebaPhotoBrowserImageLoader.LoadedImage?
+  private var item: TiebaPhotoItem?
+  private enum Quality { case preview, loadingOriginal, original }
+  private var quality = Quality.preview
+  private(set) var originalActionURL: URL?
   private var wantsLongFit = false
   private var longFitApplied = false
   private var isApplyingLongFit = false
@@ -107,6 +112,21 @@ final class TiebaPhotoBrowserImageCell: JXZoomImageCell {
       spinner.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
       spinner.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
     ])
+    noPreviewLabel.text = "暂无预览，可在右下角菜单加载原图"
+    noPreviewLabel.font = .preferredFont(forTextStyle: .footnote)
+    noPreviewLabel.textColor = .lightGray
+    noPreviewLabel.textAlignment = .center
+    noPreviewLabel.numberOfLines = 0
+    noPreviewLabel.isHidden = true
+    noPreviewLabel.translatesAutoresizingMaskIntoConstraints = false
+    contentView.addSubview(noPreviewLabel)
+    NSLayoutConstraint.activate([
+      noPreviewLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+      noPreviewLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+      noPreviewLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+    ])
+    NotificationCenter.default.addObserver(self, selector: #selector(inlineGIFDidLoad(_:)),
+                                           name: TiebaNuke.inlineGIFDidLoad, object: nil)
     // 长按菜单挂整个 Cell（页面铺满，任意位置长按都出菜单；与旧查看器
     // TiebaPhotoContextMenu(previewEnabled:false) 的交互范围一致）。
     addInteraction(UIContextMenuInteraction(delegate: self))
@@ -141,69 +161,120 @@ final class TiebaPhotoBrowserImageCell: JXZoomImageCell {
   func configure(
     item: TiebaPhotoItem,
     containerSize: CGSize,
-    original: TiebaPhotoBrowserImageLoader.Original?,
-    deferGIFPlayback: Bool
+    thumbnail: UIImage?,
+    viewedOriginalURL: URL?
   ) {
     cancelLoading()
+    self.item = item
     wantsLongFit = item.isLongImage(in: containerSize)
     longFitApplied = false
-    imageView.image = nil
     contentSizeHint = item.width > 0 && item.height > 0
       ? CGSize(width: item.width, height: item.height) : nil
     scrollView.setZoomScale(scrollView.minimumZoomScale, animated: false)
     scrollView.maximumZoomScale = 5
     doubleTapZoomScale = 3
-    if let original {
-      display(original, deferGIFPlayback: deferGIFPlayback)
-      return
-    }
-    spinner.startAnimating()
+    imageView.image = thumbnail
+    if thumbnail == nil { spinner.startAnimating() }
+    applyLongImageFitIfNeeded()
     loadTask = Task { [weak self] in
-      for attempt in 1...3 {
-        do {
-          let original = try await TiebaPhotoBrowserImageLoader.original(item)
-          guard !Task.isCancelled else { return }
-          self?.display(original, deferGIFPlayback: false)
-          return
-        } catch {
-          guard !Task.isCancelled else { return }
-          if attempt < 3 {
-            try? await Task.sleep(for: .milliseconds(600))
-            guard !Task.isCancelled else { return }
-          }
-        }
+      if let viewedOriginalURL,
+         let cached = try? await TiebaPhotoBrowserImageLoader.loadImage(at: viewedOriginalURL, cacheOnly: true) {
+        guard !Task.isCancelled else { return }
+        self?.display(cached, isOriginal: true)
+        return
       }
-      self?.spinner.stopAnimating()
-      self?.onLoadFailed?()
+      guard !Task.isCancelled else { return }
+      let preview = try? await TiebaPhotoBrowserImageLoader.preview(item, hasThumbnail: thumbnail != nil)
+      guard !Task.isCancelled, let self else { return }
+      if let preview {
+        self.display(preview, isOriginal: preview.url == TiebaNuke.secureURL(item.originUrl ?? item.url))
+      } else {
+        self.spinner.stopAnimating()
+        self.noPreviewLabel.isHidden = self.imageView.image != nil
+      }
     }
   }
 
   func cancelLoading() {
     loadTask?.cancel()
     loadTask = nil
-    displayedURL = nil
+    item = nil
     pendingGIF = nil
+    originalActionURL = nil
+    quality = .preview
+    noPreviewLabel.isHidden = true
     spinner.stopAnimating()
     stopGIFPlayback()
   }
 
-  private func display(_ original: TiebaPhotoBrowserImageLoader.Original, deferGIFPlayback: Bool) {
-    displayedURL = original.url
-    imageView.image = original.container.image
-    adjustImageViewFrame()
-    applyLongImageFitIfNeeded()
+  private func display(_ result: TiebaPhotoBrowserImageLoader.LoadedImage, isOriginal: Bool) {
+    stopGIFPlayback()
+    let isGIF = TiebaNuke.isGIFContainer(result.container)
+    originalActionURL = isOriginal || isGIF ? result.url : nil
+    quality = isOriginal ? .original : .preview
+    noPreviewLabel.isHidden = true
     spinner.stopAnimating()
-    if TiebaNuke.isGIFContainer(original.container) {
-      pendingGIF = original
-      if !deferGIFPlayback { startPendingGIF() }
+    // JXZoomImageCell 在捏合/放大状态下会保留当前缩放和偏移。
+    imageView.image = result.container.image
+    applyLongImageFitIfNeeded()
+    pendingGIF = isGIF ? result : nil
+    startGIFIfReady()
+  }
+
+  private func startGIFIfReady() {
+    guard let gif = pendingGIF, let data = gif.container.data,
+          imageView.bounds.width > 1, imageView.bounds.height > 1 else { return }
+    pendingGIF = nil
+    startGIFPlayback(data: data, identity: gif.url.absoluteString)
+  }
+
+  // 点击时，行内 GIF 可能只下载了封面。直接接过随后到达的动画，复用同一份字节。
+  @objc private func inlineGIFDidLoad(_ note: Notification) {
+    guard quality == .preview, let item, let url = note.object as? URL, url != originalActionURL,
+          [item.animatedUrl, item.originUrl, item.previewURL].compactMap({ $0 }).map(TiebaNuke.secureURL).contains(url),
+          let container = note.userInfo?["container"] as? ImageContainer else { return }
+    loadTask?.cancel()
+    display(.init(url: url, container: container), isOriginal: url == TiebaNuke.secureURL(item.originUrl ?? item.url))
+  }
+
+  func imageMenu() -> UIMenu {
+    let title: String
+    switch quality {
+    case .preview: title = "加载原图"
+    case .loadingOriginal: title = "正在加载原图"
+    case .original: title = "已加载原图"
+    }
+    let menuURL = item?.url
+    let action = UIAction(title: title, image: UIImage(systemName: "photo"),
+                          attributes: quality == .preview ? [] : [.disabled]) { [weak self] _ in
+      guard let self, self.item?.url == menuURL else { return }
+      self.loadOriginal()
+    }
+    return TiebaPhotoBrowserAction.menu(loadOriginal: action) { [weak self] selected in
+      guard let self, self.item?.url == menuURL else { return }
+      self.onMenuAction?(selected)
     }
   }
 
-  func startPendingGIF() {
-    guard let original = pendingGIF else { return }
-    pendingGIF = nil
-    if let data = original.container.data {
-      startGIFPlayback(data: data, identity: original.url.absoluteString)
+  private func loadOriginal() {
+    guard quality == .preview, let item else { return }
+    loadTask?.cancel()
+    quality = .loadingOriginal
+    noPreviewLabel.isHidden = true
+    spinner.startAnimating()
+    loadTask = Task { [weak self] in
+      do {
+        let result = try await TiebaPhotoBrowserImageLoader.original(item)
+        guard !Task.isCancelled, let self else { return }
+        self.display(result, isOriginal: true)
+        self.onOriginalLoaded?(result.url)
+      } catch {
+        guard !Task.isCancelled, let self else { return }
+        self.quality = .preview
+        self.spinner.stopAnimating()
+        self.noPreviewLabel.isHidden = self.imageView.image != nil
+        self.onLoadFailed?()
+      }
     }
   }
 
@@ -278,6 +349,7 @@ final class TiebaPhotoBrowserImageCell: JXZoomImageCell {
       longFitBoundsSize = bounds.size
       longFitApplied = false
     }
+    startGIFIfReady()
     if wantsLongFit && !longFitApplied {
       applyLongImageFitIfNeeded()
     }
@@ -313,9 +385,7 @@ extension TiebaPhotoBrowserImageCell: UIContextMenuInteractionDelegate {
     configurationForMenuAtLocation location: CGPoint
   ) -> UIContextMenuConfiguration? {
     UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-      // 原图档缺失时不展示「保存原图」；「查看原图」还要服务端 showOriginalBtn
-      // 且该页当前没在展示原图（已在展示时切档会把该项摘掉，对齐旧 JS）。
-      TiebaPhotoBrowserAction.menu { [weak self] action in self?.onMenuAction?(action) }
+      self?.imageMenu()
     }
   }
 

@@ -3,8 +3,7 @@ import UIKit
 
 final class TiebaPhotoBrowserChromeOverlay: UIView, JXPhotoBrowserOverlay {
   var onClose: (() -> Void)?
-  var onAction: ((TiebaPhotoBrowserAction) -> Void)?
-  var onPageChanged: ((Int) -> Void)?
+  var currentMenu: (() -> UIMenu?)?
 
   private let closeButton = UIButton(type: .system)
   private let moreButton = UIButton(type: .system)
@@ -22,7 +21,9 @@ final class TiebaPhotoBrowserChromeOverlay: UIView, JXPhotoBrowserOverlay {
       TiebaSceneHaptics.fire("press")
       self?.onClose?()
     }, for: .touchUpInside)
-    moreButton.menu = TiebaPhotoBrowserAction.menu { [weak self] action in self?.onAction?(action) }
+    moreButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] complete in
+      complete(self?.currentMenu?()?.children ?? [])
+    }])
     moreButton.showsMenuAsPrimaryAction = true
   }
 
@@ -84,7 +85,6 @@ final class TiebaPhotoBrowserChromeOverlay: UIView, JXPhotoBrowserOverlay {
     guard index != page else { return }
     page = index
     updateAccessibility()
-    onPageChanged?(index)
   }
 
   private func updateAccessibility() {

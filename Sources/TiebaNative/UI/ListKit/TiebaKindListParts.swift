@@ -284,6 +284,8 @@ final class TiebaKindListPostCell: UICollectionViewCell {
     return rowView.convert(rect, to: nil)
   }
 
+  func image(at index: Int) -> UIImage? { rowView.displayedImage(at: index) }
+
   func playEntrance(index: Int) {
     rowView.playEntrance(index: index)
   }

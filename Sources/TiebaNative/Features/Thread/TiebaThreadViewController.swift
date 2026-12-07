@@ -104,9 +104,9 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-  deinit {
+  isolated deinit {
     if let moreSignalToken {
-      Task { @MainActor in TiebaThreadMoreSignal.shared.remove(moreSignalToken) }
+      TiebaThreadMoreSignal.shared.remove(moreSignalToken)
     }
   }
 

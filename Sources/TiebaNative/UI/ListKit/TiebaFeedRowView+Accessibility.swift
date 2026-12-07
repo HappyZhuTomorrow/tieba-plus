@@ -155,6 +155,24 @@ extension TiebaFeedRowView {
   ) {
     guard model.showsMedia, let frame = plan.mediaFrame else { return }
     let count = model.media.count
+    if model.mediaIsStack, let stack = photoStack,
+       let element = makeAccessibilityElement(label: "第\(stack.currentIndex + 1)张，共\(count)张图片",
+                                              frame: frame, traits: [.image, .button], hint: "查看大图") {
+      element.onActivate = { [weak self, weak stack] in
+        guard let open = self?.onMediaOpen, let stack else { return false }
+        open(stack.currentIndex)
+        return true
+      }
+      element.accessibilityCustomActions = [("上一张", -1), ("下一张", 1)].map { name, delta in
+        UIAccessibilityCustomAction(name: name) { [weak stack] _ in
+          guard let stack else { return false }
+          stack.step(delta)
+          return true
+        }
+      }
+      elements.append(element)
+      return
+    }
     let label: String
     if model.showsVideoPoster {
       label = "视频"

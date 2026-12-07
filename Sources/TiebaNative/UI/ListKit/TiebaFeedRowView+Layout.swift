@@ -79,6 +79,7 @@ extension TiebaFeedRowView {
     place(menuButton, plan.menuButtonFrame)
 
     if let mediaFrame = Self.cardRect(plan.mediaFrame) {
+      if model.mediaIsStack { photoStack?.frame = mediaFrame }
       singleMediaView.frame = mediaFrame
       stripScrollView.frame = mediaFrame
       stripScrollView.contentSize = CGSize(width: plan.mediaContentWidth, height: mediaFrame.height)
@@ -185,6 +186,10 @@ extension TiebaFeedRowView {
     guard let mediaFrame = model.plan.mediaFrame,
           mediaFrame.width > 1, mediaFrame.height > 1,
           mediaFrame.contains(point) else { return nil }
+    if model.mediaIsStack, let stack = photoStack {
+      guard let rect = mediaVisibleRect(atMediaIndex: stack.currentIndex), rect.contains(point) else { return nil }
+      return (stack.currentIndex, rect)
+    }
     guard model.mediaIsStrip || model.mediaIsGrid else { return (0, mediaFrame) }
 
     for candidate in stripVisibleFrames(mediaFrame: mediaFrame) where candidate.rect.contains(point) {
@@ -201,6 +206,10 @@ extension TiebaFeedRowView {
     guard let mediaFrame = model.plan.mediaFrame,
           mediaFrame.width > 1, mediaFrame.height > 1 else { return nil }
     // 单图：整格即目标（与 mediaHit 的 (0, mediaFrame) 同源）。
+    if model.mediaIsStack {
+      guard let stack = photoStack, let rect = stack.visibleRect(at: index) else { return nil }
+      return stack.convert(rect, to: self)
+    }
     guard model.mediaIsStrip || model.mediaIsGrid else { return index == 0 ? mediaFrame : nil }
     return stripVisibleFrames(mediaFrame: mediaFrame).first { $0.index == index }?.rect
   }
@@ -229,6 +238,7 @@ extension TiebaFeedRowView {
   public func mediaImage(at index: Int) -> UIImage? {
     guard let model, !model.isTopBanner, model.showsMedia,
           model.media.indices.contains(index) else { return nil }
+    if model.mediaIsStack { return photoStack?.image(at: index) }
     guard model.mediaIsStrip || model.mediaIsGrid else {
       return index == 0 ? singleMediaView.loadedImage(for: model.media[index].url) : nil
     }
@@ -242,6 +252,9 @@ extension TiebaFeedRowView {
   /// 双跳）。操作栏三键不在此列：它们的按压反馈（UIControl 跟踪）不吞 touch，
   /// 动作语义仍走整卡点击的 region=action。
   public func ownsInteraction(atRowPoint point: CGPoint) -> Bool {
+    if let stack = photoStack, !stack.isHidden, stack.ownsControl(at: stack.convert(point, from: self)) {
+      return true
+    }
     guard !menuButton.isHidden else { return false }
     // 与按钮 point(inside:) 同一 hitFrame：命中区（44pt）让位的范围必须覆盖
     // 按钮真实可点范围，否则外扩圈内的点击会同时弹菜单又进帖。

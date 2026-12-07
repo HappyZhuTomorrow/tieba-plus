@@ -38,6 +38,8 @@ public final class TiebaRowPageDriver {
   /// 上次的造行闭包：宽度变化（旋转/分屏）时用它以同页键重推。
   /// 调用方必须传 `[weak self]` 闭包，否则 page → driver → 闭包 → page 成环。
   private var lastMakeRows: (() -> [[String: Any]])?
+  private var hasMultiImageFeedRows = false
+  private var photoStackObserver: NSObjectProtocol?
   /// 上次发布带的"落地钩子"（搜索页的 reveal 用它）。与 lastMakeRows 同生命周期：
   /// 宽度未就位而被推迟的那次发布，补发落地时也要补跑它 —— 否则首屏会停在隐藏状态。
   private var lastOnLanded: (@MainActor () -> Void)?
@@ -94,6 +96,14 @@ public final class TiebaRowPageDriver {
     list.onPageDataMissing = { [weak self] in
       self?.republishCurrentPage()
     }
+    photoStackObserver = TiebaPreferenceChange.observe(key: "feedPhotoStack") { [weak self] in
+      guard let self, self.hasMultiImageFeedRows, self.lastMakeRows != nil else { return }
+      self.republishCurrentPage()
+    }
+  }
+
+  isolated deinit {
+    if let photoStackObserver { NotificationCenter.default.removeObserver(photoStackObserver) }
   }
 
   /// 用同一页键重推当前页：数据仍在宿主手里（`lastMakeRows` 读的就是宿主数据源），
@@ -153,7 +163,18 @@ public final class TiebaRowPageDriver {
   ) {
     publishSeq += 1
     let seq = publishSeq
-    let rows = makeRows().map(\.tiebaRowDictionary)
+    let stackEnabled = TiebaPreferenceSnapshot.bool("feedPhotoStack", default: true)
+    hasMultiImageFeedRows = false
+    let rows = makeRows().map { payload in
+      var row = payload.tiebaRowDictionary
+      if row["kind"] as? String == TiebaKindRowKind.feed.rawValue,
+         let media = row["mediaList"] as? [Any], media.count > 1 {
+        // 设置参与内容指纹，已缓存的行高和缩略图尺寸才能一起切换。
+        row["feedPhotoStack"] = stackEnabled
+        hasMultiImageFeedRows = true
+      }
+      return row
+    }
     // 整页内容指纹算一次（O(行数)）：判"追加"与算差量共用同一份，不重复求哈希。
     let entries = TiebaRowDiff.entries(for: rows)
     let appendOnly = isAppend(entries)

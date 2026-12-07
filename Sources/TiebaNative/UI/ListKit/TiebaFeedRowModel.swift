@@ -7,7 +7,7 @@
 import UIKit
 import Nuke
 
-public nonisolated struct TiebaFeedRowMedia: Sendable {
+public nonisolated struct TiebaFeedRowMedia: Sendable, Equatable {
   /// 卡片显示档（服务端 big_pic，对 GIF 即 g=0 静态压缩档——CDN 的 sign 绑定
   /// 变换段，客户端改写一律被打回占位图，见 TiebaNuke「GIF 三档」注），已升级 https。
   public let url: URL?
@@ -97,10 +97,13 @@ public nonisolated final class TiebaFeedRowModel: @unchecked Sendable {
   public let mediaIsStrip: Bool
   /// Issue #5：多图网格（2 张并排 / 四宫格 / 六宫格），与横滑带互斥。
   public let mediaIsGrid: Bool
+  let stackCardSizes: [CGSize]
+  var mediaIsStack: Bool { !stackCardSizes.isEmpty }
   public let showsVideoPoster: Bool
   public let showsMedia: Bool
 
   @MainActor var mediaCornerRadius: CGFloat {
+    if mediaIsStack { return 16 }
     if mediaIsStrip { return 0 }
     return mediaIsGrid ? TiebaPostRowLayout.imageRadius : TiebaListAppearance.cardRadius
   }
@@ -111,7 +114,11 @@ public nonisolated final class TiebaFeedRowModel: @unchecked Sendable {
     guard showsMedia, index >= 0 else { return nil }
     let url: URL?
     let size: CGSize
-    if mediaIsStrip || mediaIsGrid {
+    if mediaIsStack {
+      guard stackCardSizes.indices.contains(index) else { return nil }
+      size = stackCardSizes[index]
+      url = media[index].url
+    } else if mediaIsStrip || mediaIsGrid {
       guard plan.mediaItemFrames.indices.contains(index), media.indices.contains(index) else { return nil }
       url = media[index].url
       size = plan.mediaItemFrames[index].size
@@ -387,8 +394,9 @@ public nonisolated final class TiebaFeedRowModel: @unchecked Sendable {
     // Issue #5：设置里开了「多图网格」就把横滑带换成网格。
     // 开关随行字典下发（`imageGridLayout`）—— 行字典有整页缓存，调用方必须把
     // 这个键写进版本串，否则切完开关旧页会原样吐回来（用户实测"设置开了没反应"）。
-    let mediaIsGrid = media.count >= 2 && TiebaRowDict.bool(raw["imageGridLayout"]) == true
-    let mediaIsStrip = media.count >= 2 && mediaIsGrid == false
+    let useStack = media.count >= 2 && TiebaRowDict.bool(raw["feedPhotoStack"]) == true
+    let mediaIsGrid = media.count >= 2 && !useStack && TiebaRowDict.bool(raw["imageGridLayout"]) == true
+    let mediaIsStrip = media.count >= 2 && !useStack && !mediaIsGrid
     // MultiImageStrip 先 slice(0, MAX_IMAGES_PER_ROW) 再算行高与单图宽：行高基准
     // 只取挂载上限内的图（第 10 张起只影响 +N 角标）。
     let shownMedia = Array(media.prefix(TiebaFeedRowLayout.maxImagesPerRow))
@@ -396,19 +404,24 @@ public nonisolated final class TiebaFeedRowModel: @unchecked Sendable {
     var stripHeight: CGFloat?
     var gridHeight: CGFloat?
     var gridCells = 0
+    let stackSizes = useStack ? media.map {
+      TiebaFeedRowLayout.stackCardSize(aspect: $0.aspectRatio, columnWidth: textWidth)
+    } : []
+    self.stackCardSizes = stackSizes
+    let stackHeight = stackSizes.map(\.height).max().map { $0 + 16 }
     if mediaIsGrid {
       let metrics = TiebaFeedRowLayout.gridMetrics(forCount: media.count, columnWidth: textWidth)
       gridCells = min(media.count, TiebaPostRowLayout.gridMaxCells)
       gridHeight = metrics.height
     } else if mediaIsStrip {
       stripHeight = TiebaFeedRowLayout.stripHeight(for: shownMedia, columnWidth: textWidth)
-    } else if let first = media.first {
+    } else if !useStack, let first = media.first {
       singleMediaHeight = TiebaFeedRowLayout.singleMediaHeight(for: first, columnWidth: textWidth)
-    } else if poster != nil {
+    } else if !useStack, poster != nil {
       // 视频 poster：MediaPager heightOf(0) 在无图时兜底 260（MULTI_MEDIA_HEIGHT）。
       singleMediaHeight = TiebaFeedRowLayout.mediaFallbackHeight
     }
-    let mediaHeight = gridHeight ?? stripHeight ?? singleMediaHeight
+    let mediaHeight = stackHeight ?? gridHeight ?? stripHeight ?? singleMediaHeight
     let showsMedia = mediaHeight != nil
     // 图片带每张图宽 = 行高 × w/h（MultiImageStrip itemWidths）。
     let mediaItemWidths: [CGFloat] = {

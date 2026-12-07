@@ -335,6 +335,14 @@ nonisolated enum TiebaFeedRowLayout {
     return (min(max(width * max(ratio, 0.01), 1), mediaHeightMax)).rounded()
   }
 
+  /// 两侧留出后卡露边的空间，长图在卡内预览，点开可查看完整尺寸。
+  static func stackCardSize(aspect: CGFloat, columnWidth: CGFloat) -> CGSize {
+    let width = max(1, min(columnWidth - 44, 380))
+    let ratio = min(max(aspect, 0.5), 2.25)
+    let height = min(width / ratio, 336)
+    return CGSize(width: (height * ratio).rounded(), height: height.rounded())
+  }
+
   /// 多图带行高：round(clamp(min(W_c / rᵢ), 160, 340))（MultiImageStrip）。
   static func stripHeight(for media: [TiebaFeedRowMedia], columnWidth: CGFloat) -> CGFloat {
     let width = columnWidth > 0 ? columnWidth : 300

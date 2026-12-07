@@ -33,6 +33,10 @@ extension TiebaFeedRowView {
       placedToken = nil
       textCanvas.clear()
     }
+    if let old = model, old.mediaIsStack || fetched.mediaIsStack {
+      sameRow = sameRow && old.threadId == fetched.threadId && old.media == fetched.media
+        && old.stackCardSizes == fetched.stackCardSizes && old.showsImageContextMenu == fetched.showsImageContextMenu
+    }
     if sameRow {
       // 行字典逐字未变的行复用同一模型实例：没有任何内容需要重配（点赞/展开只
       // 影响被点的那一行，其余可见行不该跟着重贴文案）。
@@ -55,6 +59,7 @@ extension TiebaFeedRowView {
       item.prepareForReuse()
     }
     singleMediaView.prepareForReuse()
+    photoStack?.reset()
     avatarView.image = nil
     chipAvatarView.image = nil
     // 先清计数状态再归零偏移：setContentOffset 会同步回调 scrollViewDidScroll，
@@ -79,6 +84,7 @@ extension TiebaFeedRowView {
     chipView.isHidden = true
     menuButton.isHidden = true
     singleMediaView.isHidden = true
+    photoStack?.isHidden = true
     stripScrollView.isHidden = true
     stripCountLabel.isHidden = true
     for item in actionItems {
@@ -329,7 +335,15 @@ extension TiebaFeedRowView {
       self?.onMediaOpen?(index)
     }
 
-    if model.mediaIsStrip || model.mediaIsGrid {
+    if model.mediaIsStack {
+      let stack = photoStack ?? TiebaFeedPhotoStack(frame: .zero)
+      if photoStack == nil {
+        cardView.addSubview(stack)
+        photoStack = stack
+      }
+      stack.isHidden = false
+      stack.configure(row: self)
+    } else if model.mediaIsStrip || model.mediaIsGrid {
       // 网格与横滑带共用同一组 item 视图（几何都由 plan.mediaItemFrames 给），
       // 区别只有三处：挂几格、要不要滚、"1/N" 角标还是 "+N"。
       let shown = model.mediaIsGrid

@@ -33,6 +33,7 @@ final class TiebaFeedRowMediaItemView: UIView {
 
   /// 长按菜单上下文（行下发）：媒体序号、是否启用、动作回调。
   var mediaIndex = 0
+  var badgeBottomInset: CGFloat = 8
   var contextMenuEnabled = false
   var onMenuAction: ((Int, String) -> Void)?
   /// 长按预览提交（点预览进大图）：媒体序号向行视图冒泡，由列表侧按格现算
@@ -215,7 +216,7 @@ final class TiebaFeedRowMediaItemView: UIView {
     if !gifBadge.isHidden {
       gifBadge.frame = CGRect(
         x: right - gifBadge.bounds.width,
-        y: bounds.maxY - 8 - gifBadge.bounds.height,
+        y: bounds.maxY - badgeBottomInset - gifBadge.bounds.height,
         width: gifBadge.bounds.width,
         height: gifBadge.bounds.height
       )
@@ -224,7 +225,7 @@ final class TiebaFeedRowMediaItemView: UIView {
     if !longBadge.isHidden {
       longBadge.frame = CGRect(
         x: right - longBadge.bounds.width,
-        y: bounds.maxY - 8 - longBadge.bounds.height,
+        y: bounds.maxY - badgeBottomInset - longBadge.bounds.height,
         width: longBadge.bounds.width,
         height: longBadge.bounds.height
       )

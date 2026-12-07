@@ -18,7 +18,7 @@ final class TiebaImageSettingsViewController: TiebaFormPageController {
   /// 本页展示的全部偏好键（行 id 与键逐字同名；在屏时被别处改写要即时回推）。
   private static let preferenceKeys = [
     "imageLoadType", "dataSaverMode", "imageWatermark", "imageWatermarkEnabled",
-    "imageDarkenWhenNight", "videoAutoplay",
+    "imageDarkenWhenNight", "videoAutoplay", "feedPhotoStack",
   ]
 
   /// 观察者是 non-Sendable，deinit 非隔离：与 TiebaHomeViewController 同款声明。
@@ -38,6 +38,7 @@ final class TiebaImageSettingsViewController: TiebaFormPageController {
 
   /// 行 id 与偏好键同名，就地回推即可；本页行结构固定，不整表重建。
   private func refreshDisplayedValues() {
+    form.setValue(id: "feedPhotoStack", value: TiebaPreferences.bool("feedPhotoStack", default: true) ? "1" : "0")
     form.setValue(
       id: "imageLoadType",
       value: TiebaPreferences.string(
@@ -99,6 +100,7 @@ final class TiebaImageSettingsViewController: TiebaFormPageController {
       TiebaFormSection(
         title: "显示",
         rows: [
+          toggle("feedPhotoStack", "帖子列表多图堆叠轮播", "photo.stack", fallback: true),
           toggle("imageDarkenWhenNight", "暗色模式下暗化图片", "moon.circle.fill", fallback: true)
         ]
       ),
@@ -120,7 +122,7 @@ final class TiebaImageSettingsViewController: TiebaFormPageController {
       switch id {
       case "imageWatermarkEnabled":
         write(id, bool: value)
-      case "imageDarkenWhenNight", "videoAutoplay":
+      case "imageDarkenWhenNight", "videoAutoplay", "feedPhotoStack":
         write(id, bool: value)
       default:
         break

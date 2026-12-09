@@ -208,7 +208,7 @@ final class TiebaOKSignViewController: UIViewController {
         id: "liveActivitySignEnabled",
         kind: .toggle,
         title: "灵动岛实时进度",
-        subtitle: "关闭后签到进度不再显示在灵动岛，后台静默完成",
+        subtitle: "开启后可查看实时进度。关闭后仅短时在后台签到，若系统暂停，回到应用后继续。",
         value: TiebaPreferences.bool("liveActivitySignEnabled", default: true) ? "1" : "0"
       ),
       TiebaFormRow(
@@ -251,7 +251,7 @@ final class TiebaOKSignViewController: UIViewController {
           id: "slowSignMode",
           kind: .toggle,
           title: "慢速模式",
-          subtitle: "降低签到速度，减少被限制的风险",
+          subtitle: "逐吧签到，每次间隔 3.5–8 秒。开启时优先于批量签到。",
           value: TiebaPreferences.bool("slowSignMode", default: false) ? "1" : "0"
         ),
         TiebaFormRow(

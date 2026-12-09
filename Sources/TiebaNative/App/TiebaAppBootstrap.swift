@@ -43,6 +43,7 @@ public final class TiebaAppBootstrap {
     TiebaNotificationCenter.shared.install()
     registerBackgroundTask(TiebaBackgroundSync.notificationTaskIdentifier)
     registerBackgroundTask(TiebaBackgroundSync.autoSignTaskIdentifier)
+    TiebaSignBackgroundExecution.register()
   }
 
   /// 模拟器守卫：BGTaskScheduler 注册在模拟器不可用（同 submit）。

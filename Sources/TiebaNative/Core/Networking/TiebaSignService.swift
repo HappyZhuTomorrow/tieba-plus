@@ -1,7 +1,7 @@
 // 首页「一键签到」的原生实现（原 signStore/runSignBatch 的前台面）：
 // 官方批量 msign（与后台自动签到同一条通道）为主，失败/关闭官方接口时按吧串行
 // sign 兜底；结果走应用内 pill + 触觉，勾号回填关注列表。
-// 展示位二选一（设置）：灵动岛 Live Activity / 通知栏进度横幅。
+// 手动签到的后台执行时间由 TiebaSignBackgroundExecution 管理。
 import Foundation
 import UIKit
 import UserNotifications
@@ -59,6 +59,8 @@ final class TiebaSignService {
   /// 进度观察者（onStateChange/onFinished 是单消费者，设置页另走这一路）。
   private var progressObservers: [UUID: () -> Void] = [:]
   private var cancelRequested = false
+  private var worker: Task<Void, Never>?
+  private var execution: TiebaSignBackgroundExecution?
 
   /// 请求取消：当前吧结束后停止（旧页「取消签到」同语义）。
   func cancel() { cancelRequested = true }
@@ -91,8 +93,9 @@ final class TiebaSignService {
     name: String
   ) {
     notifyProgress()
-    guard let activityId else { return }
     let done = success + fail
+    execution?.update(done: done, total: total, name: name)
+    guard let activityId else { return }
     updateActivity(
       activityId, done: done, total: total, name: name, success: success, fail: fail, exp: exp
     )
@@ -121,29 +124,39 @@ final class TiebaSignService {
     notifyProgress()
     onStateChange?()
 
-    // 展示位只有灵动岛（liveActivitySignEnabled 关掉就后台静默完成）。
     let islandMode = TiebaPreferenceSnapshot.bool("liveActivitySignEnabled", default: true)
-    var activityId: String? = islandMode ? startActivity(total: 0) : nil
+    let execution = TiebaSignBackgroundExecution { [weak self] in self?.worker?.cancel() }
+    self.execution = execution
+    let systemProgress = execution.begin(showProgress: islandMode)
+    let activityId = islandMode && !systemProgress ? startActivity(total: 0) : nil
 
-    Task { @MainActor in
+    worker = Task { @MainActor in
       var success = 0
       var fail = 0
       var exp = 0
       var signedIds: [String] = []
+      defer {
+        if !signedIds.isEmpty { TiebaFollowedForums.markSigned(signedIds) }
+        execution.finish(success: lastError == nil && fail == 0 && progressDone == progressItems.count)
+        self.execution = nil
+        worker = nil
+        isSigning = false
+        notifyProgress()
+        onStateChange?()
+        if !signedIds.isEmpty { onFinished?() }
+      }
       do {
         let forums = try await TiebaFollowedForums.fetchAll(force: true)
+        try checkForStop()
         let targets = forums.filter { !$0.isSign }
         guard !targets.isEmpty else {
-          finishDisplay(activityId: activityId, success: 0, fail: 0, exp: 0)
-          isSigning = false
-          onStateChange?()
+          await finishDisplay(activityId: activityId, systemProgress: systemProgress, success: 0, fail: 0, exp: 0)
           TiebaSceneHaptics.fire("action-success")
           TiebaAppHooks.showSignToast("今天所有关注的吧都已签到过了", on: presenter)
           return
         }
-        updateActivity(activityId, done: 0, total: targets.count, name: "", success: 0, fail: 0, exp: 0)
         progressItems = targets.map { ProgressItem(forumId: $0.forumId, forumName: $0.forumName) }
-        notifyProgress()
+        publishProgress(activityId: activityId, total: targets.count, success: 0, fail: 0, exp: 0, name: "")
 
         let official = TiebaPreferenceSnapshot.bool("useOfficialSign", default: true)
           && !TiebaPreferenceSnapshot.bool("slowSignMode", default: false)
@@ -154,7 +167,8 @@ final class TiebaSignService {
           let chunkSize = 5
           var handled = Set<String>()
           var offset = 0
-          while offset < targets.count, !cancelRequested {
+          while offset < targets.count {
+            try checkForStop()
             let chunk = Array(targets[offset..<min(offset + chunkSize, targets.count)])
             for forum in chunk {
               if let index = progressItems.firstIndex(where: { $0.forumId == forum.forumId }) {
@@ -190,7 +204,7 @@ final class TiebaSignService {
         let failAutoStop = TiebaPreferenceSnapshot.bool("failAutoStop", default: true)
         let slow = TiebaPreferenceSnapshot.bool("slowSignMode", default: false)
         for (index, forum) in remaining.enumerated() {
-          if cancelRequested { break }
+          try checkForStop()
           if let itemIndex = progressItems.firstIndex(where: { $0.forumId == forum.forumId }) {
             progressItems[itemIndex].status = "signing"
             publishProgress(
@@ -199,6 +213,7 @@ final class TiebaSignService {
             )
           }
           let result = try? await signOne(forum)
+          if result == nil { try Task.checkCancellation() }
           if let result, result.signed {
             success += 1
             exp += result.exp
@@ -219,17 +234,14 @@ final class TiebaSignService {
             success: success, fail: fail, exp: exp, name: forum.forumName
           )
           if failAutoStop, !(result?.signed ?? false), fail > 0 { break }
-          if index < remaining.count - 1 {
+          if index < remaining.count - 1, !cancelRequested {
             // slowSignMode 对齐 Kotlin 的 3.5–8s 随机间隔；常规路径 1.2s 防风控。
             let delay = slow ? Double.random(in: 3.5...8.0) : 1.2
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
           }
         }
-        TiebaFollowedForums.markSigned(signedIds)
-        finishDisplay(activityId: activityId, success: success, fail: fail, exp: exp)
-        activityId = nil
-        isSigning = false
-        onStateChange?()
+        try checkForStop()
+        await finishDisplay(activityId: activityId, systemProgress: systemProgress, success: success, fail: fail, exp: exp)
         if fail == 0, success > 0 {
           TiebaSceneHaptics.fire("action-success")
         } else if success > 0 {
@@ -245,18 +257,26 @@ final class TiebaSignService {
             on: presenter
           )
         }
-        // 勾号回填 + 由调用方（页面）失效缓存重拉服务端 is_sign（JS 同款时序）。
-        onFinished?()
       } catch {
-        lastError = error.localizedDescription
-        finishDisplay(activityId: activityId, success: success, fail: fail, exp: exp)
-        activityId = nil
-        isSigning = false
-        onStateChange?()
+        let message: String
+        if cancelRequested {
+          message = "已取消签到"
+        } else if Task.isCancelled {
+          message = "系统已结束后台签到，可再次点击一键签到继续"
+        } else {
+          message = error.localizedDescription
+        }
+        lastError = message
+        await finishDisplay(activityId: activityId, systemProgress: systemProgress, success: success, fail: fail, exp: exp, interruption: message)
         TiebaSceneHaptics.fire("action-fail")
-        TiebaAppHooks.showSignToast("签到失败：\(error.localizedDescription)", on: presenter)
+        TiebaAppHooks.showSignToast(message, on: presenter)
       }
     }
+  }
+
+  private func checkForStop() throws {
+    try Task.checkCancellation()
+    if cancelRequested { throw CancellationError() }
   }
 
   // MARK: - 接口
@@ -317,17 +337,26 @@ final class TiebaSignService {
   /// 收尾：先把灵动岛改成完成态并**弹一条通知**（用户要的"签到完成提醒"），
   /// 再按系统默认策略结束（结束后仍短暂留在锁屏/灵动岛，用户点得到）。
   /// 通知文案与页内 pill 同源（成功数/失败数/经验），不另造一套措辞。
-  private func finishDisplay(activityId: String?, success: Int, fail: Int, exp: Int) {
-    guard let activityId else { return }
+  private func finishDisplay(
+    activityId: String?, systemProgress: Bool, success: Int, fail: Int, exp: Int, interruption: String? = nil
+  ) async {
+    guard activityId != nil || systemProgress else { return }
     let done = success + fail
-    let state = activityState(
+    var state = activityState(
       done: done, total: max(done, 1), name: "", success: success, fail: fail, exp: exp, signing: false
     )
     var body = done == 0 ? "今天所有关注的吧都已签到过了" : "成功 \(success) 个吧"
     if fail > 0 { body += "，失败 \(fail) 个" }
     if exp > 0 { body += "，+\(exp) 经验" }
+    if let interruption {
+      body = "\(interruption)（已处理 \(done)/\(progressItems.count)）"
+      state["title"] = "签到中止"
+      state["subtitle"] = body
+      state["pill"] = "已停止"
+      state["status"] = "已停止"
+    }
     let alert = TiebaLiveActivityAlert(
-      title: done == 0 ? "无需签到" : "签到完成",
+      title: interruption != nil ? "签到中止" : (done == 0 ? "无需签到" : "签到完成"),
       body: body
     )
     // 弹出提示分两条通道，按前后台二选一（都走会重复弹）：
@@ -336,11 +365,11 @@ final class TiebaSignService {
     //     才知道结果（用户 2026-09-19 报）。前台改用本地通知，横幅照常弹。
     //   - 后台/锁屏：交回 ActivityKit 的 alert（灵动岛/锁屏原生形态）。
     let inForeground = UIApplication.shared.applicationState == .active
-    if inForeground {
+    if inForeground || systemProgress {
       Task { @MainActor in
         // 没授权就不投递（投了也是静默丢弃），此时灵动岛仍会更新到完成态。
         var status = await TiebaNotificationCenter.shared.permissionStatus()
-        if status == .notDetermined {
+        if status == .notDetermined, UIApplication.shared.applicationState == .active {
           status = await TiebaNotificationCenter.shared.requestPermission()
         }
         guard TiebaForegroundNotifier.allowsDelivery(status) else { return }
@@ -354,7 +383,7 @@ final class TiebaSignService {
         )
       }
     }
-    Task {
+    if let activityId {
       await TiebaLiveActivityManager.shared.end(
         activityId: activityId,
         state: TiebaLiveActivityKitAttributes.ContentState(raw: state),

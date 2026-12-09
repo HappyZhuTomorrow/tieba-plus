@@ -6,6 +6,7 @@
 	<array>
 		<string>com.tiebalite.app.notification-sync</string>
 		<string>com.tiebalite.app.auto-sign</string>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).manual-sign</string>
 	</array>
 	<key>CADisableMinimumFrameDuration</key>
 	<true/>
@@ -26,7 +27,7 @@
 	<key>CFBundlePackageType</key>
 	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.2.0.25</string>
+	<string>2.2.0.26</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
 	<key>CFBundleURLTypes</key>
@@ -42,7 +43,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>39</string>
+	<string>40</string>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>com.baidu.tieba</string>
